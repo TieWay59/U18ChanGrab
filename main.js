@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Image Original Downloader Pro
 // @namespace    https://tampermonkey.net/
-// @version      0.6.0
-// @description  Image downloader with fflate zip backend
+// @version      0.7.0
+// @description  Image downloader with zip.js streaming backend
 // @match        https://u18chan.com/board/*
-// @require      https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js
+// @require      https://cdn.jsdelivr.net/npm/@zip.js/zip.js@2.6.40/dist/zip.min.js
 // @grant        GM_addStyle
 // @grant        GM_xmlhttpRequest
 // @connect      *
@@ -15,12 +15,21 @@
   "use strict";
 
   const ZIP_LOG_TAG = "[IODP-ZIP]";
-  const FFLATE = globalThis.fflate;
-  const FFLATE_AVAILABLE = !!(FFLATE && typeof FFLATE.zip === "function");
-  if (FFLATE_AVAILABLE) {
-    console.info(`${ZIP_LOG_TAG} fflate check passed. ZIP backend is ready.`);
+  const ZIPJS = globalThis.zip;
+  const ZIPJS_AVAILABLE = !!(
+    ZIPJS &&
+    typeof ZIPJS.ZipWriter === "function" &&
+    typeof ZIPJS.BlobWriter === "function" &&
+    typeof ZIPJS.BlobReader === "function"
+  );
+  if (ZIPJS_AVAILABLE) {
+    console.info(
+      `${ZIP_LOG_TAG} zip.js check passed. Streaming backend is ready.`,
+    );
   } else {
-    console.error(`${ZIP_LOG_TAG} fflate check failed. ZIP backend unavailable.`);
+    console.error(
+      `${ZIP_LOG_TAG} zip.js check failed. Streaming backend unavailable.`,
+    );
   }
 
   const Utils = {
@@ -48,23 +57,117 @@
     },
   };
 
-  async function buildZipWithFflate(files, nameResolver) {
-    const archive = {};
+  function patchZipJsRuntimeCompat() {
+    const originalArrayFrom = Array.from;
+    const originalArrayEntries = Array.prototype.entries;
+    const originalObjectFromEntries = Object.fromEntries;
+
+    const safeArrayFrom = (source, mapFn, thisArg) => {
+      if (source == null) return [];
+      const out = [];
+      const mapper = typeof mapFn === "function"
+        ? (v, i) => mapFn.call(thisArg, v, i)
+        : (v) => v;
+
+      const iter = source[Symbol.iterator];
+      if (typeof iter === "function") {
+        let i = 0;
+        for (const item of source) {
+          out.push(mapper(item, i++));
+        }
+        return out;
+      }
+
+      const len = Number(source.length) || 0;
+      for (let i = 0; i < len; i++) {
+        out.push(mapper(source[i], i));
+      }
+      return out;
+    };
+
+    const safeEntries = function* safeEntries() {
+      for (let i = 0; i < this.length; i++) {
+        yield [i, this[i]];
+      }
+    };
+
+    const safeFromEntries = (entries) => {
+      const obj = {};
+      for (const pair of entries) {
+        if (pair && pair.length >= 2) obj[pair[0]] = pair[1];
+      }
+      return obj;
+    };
+
+    let patchedArrayFrom = false;
+    let patchedArrayEntries = false;
+    let patchedFromEntries = false;
+
+    try {
+      const probe = Array.from(new Set([1, 2]));
+      if (!probe || typeof probe.entries !== "function") {
+        Array.from = safeArrayFrom;
+        patchedArrayFrom = true;
+      }
+    } catch {
+      Array.from = safeArrayFrom;
+      patchedArrayFrom = true;
+    }
+
+    try {
+      const iterator = [1, 2].entries();
+      const validIterator = iterator &&
+        typeof iterator.next === "function" &&
+        iterator[Symbol.iterator] &&
+        iterator[Symbol.iterator]() === iterator;
+      if (!validIterator) {
+        Array.prototype.entries = safeEntries;
+        patchedArrayEntries = true;
+      }
+    } catch {
+      Array.prototype.entries = safeEntries;
+      patchedArrayEntries = true;
+    }
+
+    if (typeof Object.fromEntries !== "function") {
+      Object.fromEntries = safeFromEntries;
+      patchedFromEntries = true;
+    }
+
+    if (patchedArrayFrom || patchedArrayEntries || patchedFromEntries) {
+      console.warn(
+        `${ZIP_LOG_TAG} Applied zip.js compatibility patches. arrayFrom=${patchedArrayFrom}, arrayEntries=${patchedArrayEntries}, fromEntries=${patchedFromEntries}`,
+      );
+    }
+
+    return () => {
+      Array.from = originalArrayFrom;
+      Array.prototype.entries = originalArrayEntries;
+      if (patchedFromEntries) {
+        if (typeof originalObjectFromEntries === "function") {
+          Object.fromEntries = originalObjectFromEntries;
+        } else {
+          delete Object.fromEntries;
+        }
+      }
+    };
+  }
+
+  async function buildZipWithZipJs(files, nameResolver) {
+    const zipWriter = new ZIPJS.ZipWriter(
+      new ZIPJS.BlobWriter("application/zip"),
+    );
     const seen = new Set();
+
     for (let i = 0; i < files.length; i++) {
       const f = files[i];
       const name = nameResolver(f.filename, seen);
-      const data = new Uint8Array(await f.blob.arrayBuffer());
-      archive[name] = [data, { level: 0 }];
+      await zipWriter.add(name, new ZIPJS.BlobReader(f.blob), {
+        level: 0,
+      });
     }
 
-    const zipped = await new Promise((resolve, reject) => {
-      FFLATE.zip(archive, { level: 0 }, (err, out) => {
-        if (err) return reject(err);
-        resolve(out);
-      });
-    });
-    return new Blob([zipped], { type: "application/zip" });
+    return zipWriter.close();
   }
 
   const ImageStrategy = {
@@ -290,7 +393,9 @@
   const DownloadManager = {
     saveBlob(blob, filename) {
       console.info(
-        `${ZIP_LOG_TAG} saveBlob: ${filename} (${(blob.size / 1024 / 1024).toFixed(2)} MB)`,
+        `${ZIP_LOG_TAG} saveBlob: ${filename} (${
+          (blob.size / 1024 / 1024).toFixed(2)
+        } MB)`,
       );
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -346,11 +451,6 @@
         `${ZIP_LOG_TAG} Starting ZIP generation for ${files.length} files...`,
       );
 
-      if (!FFLATE_AVAILABLE) {
-        console.error(`${ZIP_LOG_TAG} Abort ZIP generation: fflate unavailable.`);
-        return false;
-      }
-
       try {
         const startTime = performance.now();
 
@@ -366,17 +466,30 @@
         });
         const addTime = performance.now() - addStart;
         console.info(
-          `${ZIP_LOG_TAG}     Files added in ${addTime.toFixed(0)}ms, total size: ${(totalSize / 1024 / 1024).toFixed(2)} MB`,
+          `${ZIP_LOG_TAG}     Files added in ${
+            addTime.toFixed(0)
+          }ms, total size: ${(totalSize / 1024 / 1024).toFixed(2)} MB`,
         );
 
-        // Stage 3: Generate ZIP blob via fflate
-        console.info(`${ZIP_LOG_TAG} [3/4] Generating ZIP buffer (fflate level=0)...`);
+        // Stage 3: Generate ZIP blob via zip.js only
+        console.info(`${ZIP_LOG_TAG} [3/4] Generating ZIP buffer...`);
         const genStart = performance.now();
-        const zipBlob = await buildZipWithFflate(files, this.uniqueName.bind(this));
-        
+        const restoreCompat = patchZipJsRuntimeCompat();
+        let zipBlob;
+        try {
+          console.info(
+            `${ZIP_LOG_TAG} [3/4] Using zip.js streaming backend...`,
+          );
+          zipBlob = await buildZipWithZipJs(files, this.uniqueName.bind(this));
+        } finally {
+          restoreCompat();
+        }
+
         const genTime = performance.now() - genStart;
         console.info(
-          `${ZIP_LOG_TAG}     ZIP generated in ${(genTime / 1000).toFixed(3)}s, size: ${(zipBlob.size / 1024 / 1024).toFixed(2)} MB`,
+          `${ZIP_LOG_TAG}     ZIP generated in ${
+            (genTime / 1000).toFixed(3)
+          }s, size: ${(zipBlob.size / 1024 / 1024).toFixed(2)} MB`,
         );
 
         // Stage 4: Download
@@ -386,7 +499,9 @@
 
         const totalTime = performance.now() - startTime;
         console.info(
-          `${ZIP_LOG_TAG} ✓ Complete! Total: ${(totalTime / 1000).toFixed(3)}s Files: ${files.length}`,
+          `${ZIP_LOG_TAG} ✓ Complete! Total: ${
+            (totalTime / 1000).toFixed(3)
+          }s Files: ${files.length}`,
         );
         return true;
       } catch (err) {
@@ -397,8 +512,8 @@
     async downloadSelected() {
       console.info(`${ZIP_LOG_TAG} Download started...`);
 
-      if (!FFLATE_AVAILABLE) {
-        alert("fflate 未加载成功，无法打包 ZIP");
+      if (!ZIPJS_AVAILABLE) {
+        alert("zip.js 未加载成功，无法打包 ZIP");
         return;
       }
 
@@ -415,7 +530,11 @@
       const downloadedFiles = [];
 
       const tasks = items.map((item, i) => {
-        const filename = this.resolveFileName(item.dataset.original, i, "image");
+        const filename = this.resolveFileName(
+          item.dataset.original,
+          i,
+          "image",
+        );
         return async () => {
           try {
             const file = await withRetry(
@@ -450,7 +569,11 @@
         return;
       }
       const tasks = failedItems.map((item, i) => {
-        const filename = this.resolveFileName(item.dataset.original, i, "retry");
+        const filename = this.resolveFileName(
+          item.dataset.original,
+          i,
+          "retry",
+        );
         return withRetry(async () => {
           await this.downloadSingle(item, filename);
           item.dataset.status = "success";
