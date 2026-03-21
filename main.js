@@ -462,11 +462,15 @@
 
   const UI = {
     panel: null,
+    shell: null,
     filter: null,
     metaProbeStarted: false,
+    thumbnailScale: 100,
     init() {
       GM_addStyle(`
-        #img-panel{position:fixed;inset:0;background:#fff;z-index:999999;overflow:auto;display:none;}
+        #img-panel{position:fixed;inset:0;z-index:999999;display:none;background:rgba(18, 24, 22, 0.16);}
+        #img-shell{position:absolute;inset:5%;background:#fff;border:1px solid #c7d6cc;border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,0.18);overflow:auto;--thumb-scale:1;padding-bottom:72px;}
+        #img-shell-close{position:sticky;top:8px;left:100%;margin:8px 10px 0 auto;display:block;z-index:1000000;border:1px solid #c4d4c8;background:#fff;border-radius:8px;padding:4px 10px;cursor:pointer;}
         #img-filter{position:sticky;top:0;z-index:999998;background:#f7faf8;border-bottom:1px solid #d9e6dc;padding:10px 12px;display:grid;gap:10px;}
         .filter-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;}
         .filter-group{min-width:320px;flex:1;border:1px solid #d8e7dc;background:#fff;border-radius:8px;padding:8px;}
@@ -483,6 +487,8 @@
         .dual-range input.range-high{z-index:3;}
         .range-values{display:flex;gap:8px;align-items:center;}
         .range-values input{width:84px;padding:3px 6px;border:1px solid #c8d7cd;border-radius:4px;font-size:12px;}
+        .zoom-row{display:flex;align-items:center;gap:10px;}
+        .zoom-row input[type="range"]{width:220px;}
         .filter-summary{font-size:12px;color:#496153;}
         #img-flow{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px;padding:12px;}
         .img-item{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;border:1px solid #ddd;background:#fff;padding:${THUMB_INNER_GAP_PERCENT}%;cursor:pointer;overflow:hidden;transition:opacity .2s ease,border-color .2s ease;border-radius:10px;}
@@ -490,7 +496,7 @@
         .img-item[data-selected="false"]{opacity:0.48;}
         .img-progress-fill{position:absolute;inset:0;z-index:0;background:linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15));transform-origin:bottom;transform:scaleY(0);transition:transform .18s ease, background .18s ease;border-radius:10px;}
         .img-thumb{position:relative;z-index:2;display:flex;align-items:center;justify-content:center;background:#fff;padding:1px;border-radius:8px;}
-        .img-item img{max-height:170px;max-width:280px;height:auto;width:auto;object-fit:contain;display:block;}
+        .img-item img{max-height:calc(170px * var(--thumb-scale));max-width:calc(280px * var(--thumb-scale));height:auto;width:auto;object-fit:contain;display:block;}
         .img-progress-text{position:absolute;left:8px;bottom:24px;z-index:3;font-size:11px;line-height:1;color:#2a2a2a;background:rgba(255,255,255,0.72);padding:1px 4px;border-radius:4px;}
         .img-meta{position:absolute;left:8px;bottom:6px;z-index:3;font-size:11px;line-height:1;color:#334;background:rgba(255,255,255,0.72);padding:1px 4px;border-radius:4px;}
         .img-status{position:absolute;inset:0;z-index:4;background:rgba(255,255,255,0.62);color:#d34b4b;font-size:16px;font-weight:bold;display:none;align-items:center;justify-content:center;cursor:pointer;text-align:center;padding:8px;border-radius:10px;}
@@ -501,6 +507,12 @@
       `);
       this.panel = document.createElement("div");
       this.panel.id = "img-panel";
+      this.shell = document.createElement("div");
+      this.shell.id = "img-shell";
+      this.panel.appendChild(this.shell);
+      this.panel.addEventListener("mousedown", (e) => {
+        if (e.target === this.panel) this.close();
+      });
       document.body.appendChild(this.panel);
       this.createEntryButton();
     },
@@ -518,20 +530,30 @@
     },
     toggle() {
       if (this.panel.style.display === "block") {
-        this.panel.style.display = "none";
+        this.close();
         return;
       }
       this.render();
       this.panel.style.display = "block";
     },
+    close() {
+      this.panel.style.display = "none";
+    },
     render() {
-      this.panel.innerHTML = "";
+      this.shell.innerHTML = "";
+
+      const closeBtn = document.createElement("button");
+      closeBtn.id = "img-shell-close";
+      closeBtn.textContent = "关闭";
+      closeBtn.onclick = () => this.close();
+      this.shell.appendChild(closeBtn);
+
       const images = ImageCollector.collect();
       this.metaProbeStarted = false;
       this.createFilter(images);
       const flow = document.createElement("div");
       flow.id = "img-flow";
-      this.panel.appendChild(flow);
+      this.shell.appendChild(flow);
       images.forEach((item) => {
         const el = document.createElement("div");
         el.className = "img-item";
@@ -630,18 +652,30 @@
             </div>
           </div>
         </div>
+        <div class="zoom-row">
+          <label for="thumb-zoom-range">缩略图缩放</label>
+          <input id="thumb-zoom-range" data-kind="zoom" type="range" min="100" max="500" step="10" value="${this.thumbnailScale}">
+          <span id="thumb-zoom-value">${this.thumbnailScale}%</span>
+        </div>
         <div class="filter-summary" id="img-filter-summary"></div>
       `;
 
       wrap.addEventListener("input", (e) => this.onFilterInput(e));
-      this.panel.appendChild(wrap);
+      this.shell.appendChild(wrap);
       this.syncFilterControls("width");
       this.syncFilterControls("height");
+      this.applyThumbnailScale();
       this.refreshFilterSummary();
     },
     onFilterInput(e) {
       const target = e.target;
       if (!(target instanceof HTMLInputElement)) return;
+      if (target.dataset.kind === "zoom") {
+        this.thumbnailScale = Utils.clamp(Utils.toInt(target.value, 100), 100, 500);
+        target.value = String(this.thumbnailScale);
+        this.applyThumbnailScale();
+        return;
+      }
       const dim = target.dataset.dim;
       const kind = target.dataset.kind;
       if (!dim || !kind || !this.filter) return;
@@ -685,6 +719,12 @@
       this.applyFilters();
       this.refreshFilterSummary();
     },
+    applyThumbnailScale() {
+      if (!this.shell) return;
+      this.shell.style.setProperty("--thumb-scale", String(this.thumbnailScale / 100));
+      const value = this.shell.querySelector("#thumb-zoom-value");
+      if (value) value.textContent = `${this.thumbnailScale}%`;
+    },
     syncFilterControls(dim) {
       if (!this.filter) return;
       const low = this.filter[`${dim}Low`];
@@ -696,16 +736,16 @@
       const displayMax = locked ? realMax + 1 : realMax;
       const displayLow = locked ? displayMin : low;
       const displayHigh = locked ? displayMax : high;
-      const lowSlider = this.panel.querySelector(
+      const lowSlider = this.shell.querySelector(
         `input[data-dim="${dim}"][data-kind="low"]`,
       );
-      const highSlider = this.panel.querySelector(
+      const highSlider = this.shell.querySelector(
         `input[data-dim="${dim}"][data-kind="high"]`,
       );
-      const lowInput = this.panel.querySelector(
+      const lowInput = this.shell.querySelector(
         `input[data-dim="${dim}"][data-kind="low-input"]`,
       );
-      const highInput = this.panel.querySelector(
+      const highInput = this.shell.querySelector(
         `input[data-dim="${dim}"][data-kind="high-input"]`,
       );
       if (lowSlider) {
@@ -729,7 +769,7 @@
         highInput.disabled = locked;
       }
 
-      const activeBar = this.panel.querySelector(
+      const activeBar = this.shell.querySelector(
         `.range-active[data-dim="${dim}"]`,
       );
       if (activeBar) {
@@ -744,7 +784,7 @@
     },
     applyFilters() {
       if (!this.filter) return;
-      const items = [...this.panel.querySelectorAll(".img-item")];
+      const items = [...this.shell.querySelectorAll(".img-item")];
       for (const item of items) {
         const width = Utils.toInt(item.dataset.width, 0);
         const height = Utils.toInt(item.dataset.height, 0);
@@ -769,10 +809,10 @@
     },
     refreshFilterSummary() {
       if (!this.filter) return;
-      const summary = this.panel.querySelector("#img-filter-summary");
+      const summary = this.shell.querySelector("#img-filter-summary");
       if (!summary) return;
-      const total = this.panel.querySelectorAll(".img-item").length;
-      const visible = [...this.panel.querySelectorAll(".img-item")]
+      const total = this.shell.querySelectorAll(".img-item").length;
+      const visible = [...this.shell.querySelectorAll(".img-item")]
         .filter((item) => item.style.display !== "none").length;
       summary.textContent =
         `显示 ${visible} / ${total}，宽度 ${this.filter.widthLow}-${this.filter.widthHigh}px，高度 ${this.filter.heightLow}-${this.filter.heightHigh}px`;
@@ -798,7 +838,7 @@
     },
     updateFilterBoundsFromItems() {
       if (!this.filter) return;
-      const items = [...this.panel.querySelectorAll(".img-item")];
+      const items = [...this.shell.querySelectorAll(".img-item")];
       const widths = items.map((x) => Utils.toInt(x.dataset.width, 0)).filter((
         n,
       ) => n > 0);
@@ -842,16 +882,16 @@
       for (const dim of ["width", "height"]) {
         const min = this.filter[`${dim}Min`];
         const max = this.filter[`${dim}Max`];
-        const lowSlider = this.panel.querySelector(
+        const lowSlider = this.shell.querySelector(
           `input[data-dim="${dim}"][data-kind="low"]`,
         );
-        const highSlider = this.panel.querySelector(
+        const highSlider = this.shell.querySelector(
           `input[data-dim="${dim}"][data-kind="high"]`,
         );
-        const lowInput = this.panel.querySelector(
+        const lowInput = this.shell.querySelector(
           `input[data-dim="${dim}"][data-kind="low-input"]`,
         );
-        const highInput = this.panel.querySelector(
+        const highInput = this.shell.querySelector(
           `input[data-dim="${dim}"][data-kind="high-input"]`,
         );
         if (lowSlider) {
@@ -879,7 +919,7 @@
     async probeOriginalMeta() {
       if (this.metaProbeStarted) return;
       this.metaProbeStarted = true;
-      const items = [...this.panel.querySelectorAll(".img-item")];
+      const items = [...this.shell.querySelectorAll(".img-item")];
       const tasks = items.map((item) => async () => {
         try {
           const { width, height } = await probeImageSizeAccurate(
@@ -900,9 +940,9 @@
     },
     addProgress() {
       const wrap = document.createElement("div");
-      wrap.style.position = "fixed";
-      wrap.style.left = "20px";
-      wrap.style.bottom = "90px";
+      wrap.style.position = "absolute";
+      wrap.style.left = "28px";
+      wrap.style.bottom = "98px";
       wrap.style.width = "300px";
       wrap.style.height = "16px";
       wrap.style.border = "1px solid #ccc";
@@ -912,7 +952,7 @@
       bar.style.width = "0%";
       bar.style.background = "#4caf50";
       wrap.appendChild(bar);
-      this.panel.appendChild(wrap);
+      this.shell.appendChild(wrap);
     },
     updateProgress(finished, total) {
       const bar = document.getElementById("img-progress-bar");
@@ -922,23 +962,23 @@
       const downloadBtn = document.createElement("button");
       downloadBtn.textContent = "全部下载";
       Object.assign(downloadBtn.style, {
-        position: "fixed",
+        position: "absolute",
         left: "20px",
         bottom: "20px",
       });
       downloadBtn.onclick = DownloadManager.downloadSelected.bind(
         DownloadManager,
       );
-      this.panel.appendChild(downloadBtn);
+      this.shell.appendChild(downloadBtn);
       const retryBtn = document.createElement("button");
       retryBtn.textContent = "重新下载失败项";
       Object.assign(retryBtn.style, {
-        position: "fixed",
+        position: "absolute",
         left: "120px",
         bottom: "20px",
       });
       retryBtn.onclick = DownloadManager.retryFailed.bind(DownloadManager);
-      this.panel.appendChild(retryBtn);
+      this.shell.appendChild(retryBtn);
     },
     bindRetry() {
       this.panel.onclick = async (e) => {
