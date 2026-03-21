@@ -36,3 +36,9 @@
   - **异步队列**：图片抓取需采用异步队列模式，避免因瞬时并发请求过多被服务器防火墙封禁。
 - **跨域突破**：必须使用 `GM_xmlhttpRequest` 权限，以绕过站点的 CORS 限制和
   Referer 防盗链校验。
+
+### 测试页面
+
+[1 5 图](https://u18chan.com/board/u18chan/gc/topic/2490906#2490906)
+
+[1 大量图](https://u18chan.com/board/u18chan/gc/topic/2469578#2469578)
