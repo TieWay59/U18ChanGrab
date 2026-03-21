@@ -17,7 +17,7 @@
   const ZIP_LOG_TAG = "[IODP-ZIP]";
   const ZIP_MIME = "application/zip";
   // 调整这里可改变“图片本体”与“外边框”的距离，单位是百分比。
-  const THUMB_INNER_GAP_PERCENT = 1;
+  const THUMB_INNER_GAP_REM = 0.5;
   const ZIPJS = globalThis.zip;
   const ZIPJS_AVAILABLE = !!(
     ZIPJS &&
@@ -621,7 +621,7 @@
         #img-footer-left{display:flex;align-items:center;gap:8px;}
         #img-footer-progress{width:280px;height:14px;border:1px solid #c7d6cc;background:#fff;border-radius:4px;overflow:hidden;}
         #img-footer-progress-bar{height:100%;width:0%;background:#4caf50;}
-        .img-item{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;border:1px solid #ddd;background:#fff;padding:${THUMB_INNER_GAP_PERCENT}%;cursor:pointer;overflow:hidden;transition:opacity .2s ease,border-color .2s ease;border-radius:10px;}
+        .img-item{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;border:1px solid #ddd;background:#fff;padding:${THUMB_INNER_GAP_REM}rem;cursor:pointer;overflow:hidden;transition:opacity .2s ease,border-color .2s ease;border-radius:10px;}
         .img-item input{display:none;}
         .img-item[data-selected="false"]{opacity:0.48;}
         .img-progress-fill{position:absolute;inset:0;z-index:0;background:linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15));transform-origin:bottom;transform:scaleY(0);transition:transform .18s ease, background .18s ease;border-radius:10px;}
