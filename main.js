@@ -1,10 +1,10 @@
 // ==UserScript==
 // @name         Image Original Downloader Pro
 // @namespace    https://tampermonkey.net/
-// @version      0.5.0
-// @description  High-performance image downloader with optimized ZIP generation
+// @version      0.6.0
+// @description  Image downloader with fflate zip backend
 // @match        https://u18chan.com/board/*
-// @require      https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js
+// @require      https://cdn.jsdelivr.net/npm/fflate@0.8.2/umd/index.js
 // @grant        GM_addStyle
 // @grant        GM_xmlhttpRequest
 // @connect      *
@@ -15,7 +15,13 @@
   "use strict";
 
   const ZIP_LOG_TAG = "[IODP-ZIP]";
-  console.info(`${ZIP_LOG_TAG} ZIP core ready (native STORE writer).`);
+  const FFLATE = globalThis.fflate;
+  const FFLATE_AVAILABLE = !!(FFLATE && typeof FFLATE.zip === "function");
+  if (FFLATE_AVAILABLE) {
+    console.info(`${ZIP_LOG_TAG} fflate check passed. ZIP backend is ready.`);
+  } else {
+    console.error(`${ZIP_LOG_TAG} fflate check failed. ZIP backend unavailable.`);
+  }
 
   const Utils = {
     isImageUrl(url) {
@@ -42,136 +48,24 @@
     },
   };
 
-  const ZipStore = (() => {
-    const textEncoder = new TextEncoder();
-    const crcTable = new Uint32Array(256);
-    for (let n = 0; n < 256; n++) {
-      let c = n;
-      for (let k = 0; k < 8; k++) {
-        c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
-      }
-      crcTable[n] = c >>> 0;
+  async function buildZipWithFflate(files, nameResolver) {
+    const archive = {};
+    const seen = new Set();
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const name = nameResolver(f.filename, seen);
+      const data = new Uint8Array(await f.blob.arrayBuffer());
+      archive[name] = [data, { level: 0 }];
     }
 
-    function crc32(bytes) {
-      let c = 0xffffffff;
-      for (let i = 0; i < bytes.length; i++) {
-        c = crcTable[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
-      }
-      return (c ^ 0xffffffff) >>> 0;
-    }
-
-    function dosTimeDate(date = new Date()) {
-      const sec = Math.floor(date.getSeconds() / 2);
-      const min = date.getMinutes();
-      const hour = date.getHours();
-      const day = date.getDate();
-      const month = date.getMonth() + 1;
-      const year = Math.max(1980, date.getFullYear());
-
-      const dosTime = (hour << 11) | (min << 5) | sec;
-      const dosDate = ((year - 1980) << 9) | (month << 5) | day;
-      return { dosTime, dosDate };
-    }
-
-    function writeLocalHeader(nameBytes, meta) {
-      const header = new Uint8Array(30 + nameBytes.length);
-      const dv = new DataView(header.buffer);
-      dv.setUint32(0, 0x04034b50, true);
-      dv.setUint16(4, 20, true);
-      dv.setUint16(6, 0x0800, true);
-      dv.setUint16(8, 0, true);
-      dv.setUint16(10, meta.dosTime, true);
-      dv.setUint16(12, meta.dosDate, true);
-      dv.setUint32(14, meta.crc, true);
-      dv.setUint32(18, meta.size, true);
-      dv.setUint32(22, meta.size, true);
-      dv.setUint16(26, nameBytes.length, true);
-      dv.setUint16(28, 0, true);
-      header.set(nameBytes, 30);
-      return header;
-    }
-
-    function writeCentralHeader(nameBytes, meta, localOffset) {
-      const header = new Uint8Array(46 + nameBytes.length);
-      const dv = new DataView(header.buffer);
-      dv.setUint32(0, 0x02014b50, true);
-      dv.setUint16(4, 20, true);
-      dv.setUint16(6, 20, true);
-      dv.setUint16(8, 0x0800, true);
-      dv.setUint16(10, 0, true);
-      dv.setUint16(12, meta.dosTime, true);
-      dv.setUint16(14, meta.dosDate, true);
-      dv.setUint32(16, meta.crc, true);
-      dv.setUint32(20, meta.size, true);
-      dv.setUint32(24, meta.size, true);
-      dv.setUint16(28, nameBytes.length, true);
-      dv.setUint16(30, 0, true);
-      dv.setUint16(32, 0, true);
-      dv.setUint16(34, 0, true);
-      dv.setUint16(36, 0, true);
-      dv.setUint32(38, 0, true);
-      dv.setUint32(42, localOffset, true);
-      header.set(nameBytes, 46);
-      return header;
-    }
-
-    function writeEndRecord(entryCount, centralSize, centralOffset) {
-      const end = new Uint8Array(22);
-      const dv = new DataView(end.buffer);
-      dv.setUint32(0, 0x06054b50, true);
-      dv.setUint16(4, 0, true);
-      dv.setUint16(6, 0, true);
-      dv.setUint16(8, entryCount, true);
-      dv.setUint16(10, entryCount, true);
-      dv.setUint32(12, centralSize, true);
-      dv.setUint32(16, centralOffset, true);
-      dv.setUint16(20, 0, true);
-      return end;
-    }
-
-    async function build(files, nameResolver) {
-      const localParts = [];
-      const centralParts = [];
-      let offset = 0;
-      const seen = new Set();
-      const now = dosTimeDate(new Date());
-
-      for (let i = 0; i < files.length; i++) {
-        const f = files[i];
-        const safeName = nameResolver(f.filename, seen);
-        const nameBytes = textEncoder.encode(safeName);
-        const data = new Uint8Array(await f.blob.arrayBuffer());
-        const meta = {
-          crc: crc32(data),
-          size: data.length,
-          dosTime: now.dosTime,
-          dosDate: now.dosDate,
-        };
-
-        const localHeader = writeLocalHeader(nameBytes, meta);
-        localParts.push(localHeader, data);
-
-        const centralHeader = writeCentralHeader(nameBytes, meta, offset);
-        centralParts.push(centralHeader);
-
-        offset += localHeader.length + data.length;
-      }
-
-      const centralOffset = offset;
-      let centralSize = 0;
-      for (let i = 0; i < centralParts.length; i++) {
-        centralSize += centralParts[i].length;
-      }
-
-      const endRecord = writeEndRecord(files.length, centralSize, centralOffset);
-      return new Blob([...localParts, ...centralParts, endRecord], {
-        type: "application/zip",
+    const zipped = await new Promise((resolve, reject) => {
+      FFLATE.zip(archive, { level: 0 }, (err, out) => {
+        if (err) return reject(err);
+        resolve(out);
       });
-    }
-
-    return { build };
-  })();
+    });
+    return new Blob([zipped], { type: "application/zip" });
+  }
 
   const ImageStrategy = {
     extract(img) {
@@ -452,6 +346,11 @@
         `${ZIP_LOG_TAG} Starting ZIP generation for ${files.length} files...`,
       );
 
+      if (!FFLATE_AVAILABLE) {
+        console.error(`${ZIP_LOG_TAG} Abort ZIP generation: fflate unavailable.`);
+        return false;
+      }
+
       try {
         const startTime = performance.now();
 
@@ -470,10 +369,10 @@
           `${ZIP_LOG_TAG}     Files added in ${addTime.toFixed(0)}ms, total size: ${(totalSize / 1024 / 1024).toFixed(2)} MB`,
         );
 
-        // Stage 3: Generate ZIP blob
-        console.info(`${ZIP_LOG_TAG} [3/4] Generating ZIP buffer (native STORE writer)...`);
+        // Stage 3: Generate ZIP blob via fflate
+        console.info(`${ZIP_LOG_TAG} [3/4] Generating ZIP buffer (fflate level=0)...`);
         const genStart = performance.now();
-        const zipBlob = await ZipStore.build(files, this.uniqueName.bind(this));
+        const zipBlob = await buildZipWithFflate(files, this.uniqueName.bind(this));
         
         const genTime = performance.now() - genStart;
         console.info(
@@ -497,6 +396,11 @@
     },
     async downloadSelected() {
       console.info(`${ZIP_LOG_TAG} Download started...`);
+
+      if (!FFLATE_AVAILABLE) {
+        alert("fflate 未加载成功，无法打包 ZIP");
+        return;
+      }
 
       const items = [...UI.panel.querySelectorAll(".img-item")].filter((i) =>
         i.querySelector("input").checked
