@@ -261,8 +261,6 @@
       );
       return { mode: "blob", zipName };
     }
-
-    return zipWriter.close();
   }
 
   const ImageStrategy = {
@@ -330,7 +328,8 @@
     };
   }
 
-  function createDownloadTask(url) {
+  function createDownloadTask(url, options = {}) {
+    const { onProgress } = options;
     return () =>
       new Promise((resolve, reject) => {
         GM_xmlhttpRequest({
@@ -338,6 +337,13 @@
           method: "GET",
           responseType: "blob",
           timeout: 15000,
+          onprogress: (event) => {
+            onProgress?.({
+              loaded: event?.loaded || 0,
+              total: event?.total || 0,
+              lengthComputable: !!event?.lengthComputable,
+            });
+          },
           onload: (res) => {
             if (res.status >= 200 && res.status < 300 && res.response) {
               resolve(res.response);
@@ -357,11 +363,18 @@
       GM_addStyle(`
         #img-panel{position:fixed;inset:0;background:#fff;z-index:999999;overflow:auto;display:none;}
         #img-flow{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px;padding:12px;}
-        .img-item{position:relative;height:140px;display:flex;align-items:center;justify-content:center;border:1px solid #ddd;background:#fafafa;padding:6px;}
-        .img-item img{height:120px;width:auto;object-fit:contain;}
-        .img-item input{position:absolute;top:6px;left:6px;}
-        .img-status{position:absolute;inset:0;background:rgba(255,255,255,0.6);color:red;font-size:28px;font-weight:bold;display:none;align-items:center;justify-content:center;cursor:pointer;}
+        .img-item{position:relative;display:flex;align-items:center;justify-content:center;border:1px solid #ddd;background:#fff;padding:8px;cursor:pointer;overflow:hidden;min-height:140px;min-width:140px;transition:opacity .2s ease,border-color .2s ease;}
+        .img-item input{display:none;}
+        .img-item[data-selected="false"]{opacity:0.48;}
+        .img-progress-fill{position:absolute;inset:0;z-index:0;background:linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15));transform-origin:bottom;transform:scaleY(0);transition:transform .18s ease, background .18s ease;}
+        .img-thumb{position:relative;z-index:2;height:120px;display:flex;align-items:center;justify-content:center;background:#fff;padding:3px;}
+        .img-item img{height:120px;width:auto;object-fit:contain;display:block;}
+        .img-progress-text{position:absolute;left:8px;bottom:6px;z-index:3;font-size:11px;line-height:1;color:#2a2a2a;background:rgba(255,255,255,0.72);padding:1px 4px;border-radius:4px;}
+        .img-status{position:absolute;inset:0;z-index:4;background:rgba(255,255,255,0.62);color:#d34b4b;font-size:16px;font-weight:bold;display:none;align-items:center;justify-content:center;cursor:pointer;text-align:center;padding:8px;}
         .img-item[data-status="failed"] .img-status{display:flex;}
+        .img-item[data-status="downloading"]{border-color:#99c5a5;}
+        .img-item[data-status="success"]{border-color:#8dbf99;}
+        .img-item[data-status="failed"]{border-color:#d6a3a3;}
       `);
       this.panel = document.createElement("div");
       this.panel.id = "img-panel";
@@ -398,16 +411,34 @@
         const el = document.createElement("div");
         el.className = "img-item";
         el.dataset.status = "pending";
+        el.dataset.selected = "true";
+        el.dataset.progress = "0";
+        el.dataset.indeterminateStep = "0";
         el.dataset.original = item.original;
+
         const checkbox = document.createElement("input");
         checkbox.type = "checkbox";
         checkbox.checked = true;
+
+        const fill = document.createElement("div");
+        fill.className = "img-progress-fill";
+
+        const thumb = document.createElement("div");
+        thumb.className = "img-thumb";
+
         const img = document.createElement("img");
         img.src = item.thumb;
+
         const status = document.createElement("div");
         status.className = "img-status";
-        status.textContent = "FAILED";
-        el.append(checkbox, img, status);
+        status.textContent = "下载失败，点击重试";
+
+        const progressText = document.createElement("div");
+        progressText.className = "img-progress-text";
+        progressText.textContent = "0%";
+
+        thumb.appendChild(img);
+        el.append(checkbox, fill, thumb, progressText, status);
         flow.appendChild(el);
       });
       this.addProgress();
@@ -462,7 +493,7 @@
         if (!status) return;
         const item = status.closest(".img-item");
         if (!item || item.dataset.status !== "failed") return;
-        status.textContent = "Retrying...";
+        status.textContent = "重试中...";
         try {
           const index = [...this.panel.querySelectorAll(".img-item")].indexOf(
             item,
@@ -472,20 +503,105 @@
             index,
             "retry",
           );
-          await withRetry(
-            () => DownloadManager.downloadSingle(item, filename),
+          const file = await withRetry(
+            () => DownloadManager.downloadOne(item, filename),
             2,
           )();
-          item.dataset.status = "success";
-          status.style.display = "none";
-        } catch {
-          status.textContent = "FAILED";
+          DownloadManager.currentFiles.set(item, file);
+          UI.markItemSuccess(item);
+          const selected = DownloadManager.getSelectedItems();
+          const pendingFailed = selected.filter((x) => x.dataset.status === "failed").length;
+          if (pendingFailed === 0) {
+            console.info(
+              `${ZIP_LOG_TAG} All selected images are ready after retry. You can continue to ZIP.`,
+            );
+          }
+        } catch (err) {
+          UI.markItemFailed(item);
+          status.textContent = "下载失败，点击重试";
         }
       };
+
+      this.panel.onchange = (e) => {
+        const checkbox = e.target.closest('.img-item input[type="checkbox"]');
+        if (!checkbox) return;
+        const item = checkbox.closest(".img-item");
+        if (!item) return;
+        this.setItemSelected(item, checkbox.checked);
+      };
+
+      this.panel.addEventListener("click", (e) => {
+        const item = e.target.closest(".img-item");
+        if (!item) return;
+        if (e.target.closest(".img-status")) return;
+        const checkbox = item.querySelector('input[type="checkbox"]');
+        checkbox.checked = !checkbox.checked;
+        this.setItemSelected(item, checkbox.checked);
+      });
+    },
+    setItemSelected(item, selected) {
+      item.dataset.selected = selected ? "true" : "false";
+    },
+    updateItemProgress(item, loaded, total, lengthComputable) {
+      const fill = item.querySelector(".img-progress-fill");
+      const label = item.querySelector(".img-progress-text");
+      const current = Number(item.dataset.progress || "0");
+      let ratio = current;
+
+      if (lengthComputable && total > 0) {
+        ratio = Math.min(1, loaded / total);
+      } else {
+        const step = Number(item.dataset.indeterminateStep || "0") + 1;
+        item.dataset.indeterminateStep = String(step);
+        ratio = Math.min(0.9, Math.max(current, (step % 18) / 20));
+      }
+
+      item.dataset.progress = String(ratio);
+      fill.style.transform = `scaleY(${ratio})`;
+      fill.style.background = "linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15))";
+      if (label) label.textContent = `${Math.round(ratio * 100)}%`;
+    },
+    markItemDownloading(item) {
+      item.dataset.status = "downloading";
+      const status = item.querySelector(".img-status");
+      if (status) status.textContent = "下载中...";
+    },
+    markItemSuccess(item) {
+      item.dataset.status = "success";
+      item.dataset.progress = "1";
+      const fill = item.querySelector(".img-progress-fill");
+      const label = item.querySelector(".img-progress-text");
+      const status = item.querySelector(".img-status");
+      fill.style.transform = "scaleY(1)";
+      fill.style.background = "linear-gradient(to top, rgba(144,210,160,0.72), rgba(144,210,160,0.26))";
+      if (label) label.textContent = "100%";
+      if (status) status.textContent = "下载失败，点击重试";
+    },
+    markItemFailed(item) {
+      item.dataset.status = "failed";
+      item.dataset.progress = "1";
+      const fill = item.querySelector(".img-progress-fill");
+      const label = item.querySelector(".img-progress-text");
+      fill.style.transform = "scaleY(1)";
+      fill.style.background = "linear-gradient(to top, rgba(233,166,166,0.72), rgba(233,166,166,0.24))";
+      if (label) label.textContent = "失败";
+    },
+    resetItemForDownload(item) {
+      item.dataset.progress = "0";
+      item.dataset.indeterminateStep = "0";
+      item.dataset.status = "pending";
+      const fill = item.querySelector(".img-progress-fill");
+      const label = item.querySelector(".img-progress-text");
+      const status = item.querySelector(".img-status");
+      fill.style.transform = "scaleY(0)";
+      fill.style.background = "linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15))";
+      if (label) label.textContent = "0%";
+      if (status) status.textContent = "下载失败，点击重试";
     },
   };
 
   const DownloadManager = {
+    currentFiles: new WeakMap(),
     saveBlob(blob, filename) {
       console.info(
         `${ZIP_LOG_TAG} saveBlob: ${filename} (${Utils.formatMB(blob.size)})`,
@@ -529,8 +645,28 @@
       }
       return `${prefix}_${index + 1}${this.ext(url)}`;
     },
+    getSelectedItems() {
+      return [...UI.panel.querySelectorAll(".img-item")].filter((item) =>
+        item.querySelector("input").checked
+      );
+    },
+    getSelectedCachedFiles(items) {
+      const files = [];
+      for (const item of items) {
+        const file = this.currentFiles.get(item);
+        if (!file) return null;
+        files.push(file);
+      }
+      return files;
+    },
     async downloadOne(item, filename) {
-      const blob = await createDownloadTask(item.dataset.original)();
+      UI.markItemDownloading(item);
+      const blob = await createDownloadTask(item.dataset.original, {
+        onProgress: ({ loaded, total, lengthComputable }) => {
+          UI.updateItemProgress(item, loaded, total, lengthComputable);
+        },
+      })();
+      UI.updateItemProgress(item, blob.size, blob.size, true);
       console.debug(`${ZIP_LOG_TAG} Downloaded: ${filename}`);
       return { blob, filename };
     },
@@ -650,27 +786,17 @@
         return;
       }
 
-      const items = [...UI.panel.querySelectorAll(".img-item")].filter((i) =>
-        i.querySelector("input").checked
-      );
+      const items = this.getSelectedItems();
 
       if (items.length === 0) {
         alert("没有选中图片");
         return;
       }
 
-      const zipName = `images_${Date.now()}.zip`;
-      const outputTarget = await prepareZipOutputTarget(zipName);
-      if (!outputTarget) {
-        alert("已取消保存位置选择，本次下载已中止");
-        return;
-      }
-      console.info(
-        `${ZIP_LOG_TAG} Output target mode: ${outputTarget.mode}`,
-      );
-
       let success = 0, failed = 0;
       const downloadedFiles = [];
+
+      items.forEach((item) => UI.resetItemForDownload(item));
 
       const tasks = items.map((item, i) => {
         const filename = this.resolveFileName(
@@ -684,12 +810,13 @@
               () => this.downloadOne(item, filename),
               2,
             )();
+            this.currentFiles.set(item, file);
             downloadedFiles.push(file);
-            item.dataset.status = "success";
+            UI.markItemSuccess(item);
             success++;
           } catch (err) {
-            item.dataset.status = "failed";
-            item.querySelector(".img-status").textContent = "FAILED";
+            this.currentFiles.delete(item);
+            UI.markItemFailed(item);
             failed++;
           }
         };
@@ -697,7 +824,24 @@
 
       await promisePool(tasks, 3, UI.updateProgress);
 
+      if (failed > 0) {
+        console.warn(
+          `${ZIP_LOG_TAG} ${failed} selected image(s) failed. ZIP generation blocked.`,
+        );
+        alert(`有 ${failed} 张图片下载失败，已停止 ZIP 打包。请先重试失败项。`);
+        return;
+      }
+
       if (downloadedFiles.length > 0) {
+        const zipName = `images_${Date.now()}.zip`;
+        const outputTarget = await prepareZipOutputTarget(zipName);
+        if (!outputTarget) {
+          alert("已取消保存位置选择，本次 ZIP 打包已中止");
+          return;
+        }
+        console.info(
+          `${ZIP_LOG_TAG} Output target mode: ${outputTarget.mode}`,
+        );
         await this.generateZipAndDownload(downloadedFiles, outputTarget);
       }
 
@@ -706,7 +850,7 @@
     async retryFailed() {
       const failedItems = [
         ...UI.panel.querySelectorAll('.img-item[data-status="failed"]'),
-      ];
+      ].filter((item) => item.querySelector("input").checked);
       if (failedItems.length === 0) {
         alert("没有失败项");
         return;
@@ -718,13 +862,36 @@
           "retry",
         );
         return withRetry(async () => {
-          await this.downloadSingle(item, filename);
-          item.dataset.status = "success";
-          item.querySelector(".img-status").style.display = "none";
+          UI.resetItemForDownload(item);
+          const file = await this.downloadOne(item, filename);
+          this.currentFiles.set(item, file);
+          UI.markItemSuccess(item);
         }, 2);
       });
       await promisePool(tasks, 3, UI.updateProgress);
-      alert("失败项重试完成");
+
+      const selectedItems = this.getSelectedItems();
+      const stillFailed = selectedItems.filter((item) => item.dataset.status === "failed").length;
+      if (stillFailed > 0) {
+        alert(`重试完成，但仍有 ${stillFailed} 张失败，暂不打包 ZIP。`);
+        return;
+      }
+
+      const filesForZip = this.getSelectedCachedFiles(selectedItems);
+      if (!filesForZip || filesForZip.length === 0) {
+        alert("重试完成，但可打包文件不足，请重新点击全部下载。");
+        return;
+      }
+
+      const zipName = `images_${Date.now()}.zip`;
+      const outputTarget = await prepareZipOutputTarget(zipName);
+      if (!outputTarget) {
+        alert("已取消保存位置选择，本次 ZIP 打包已中止");
+        return;
+      }
+      console.info(`${ZIP_LOG_TAG} Output target mode: ${outputTarget.mode}`);
+      await this.generateZipAndDownload(filesForZip, outputTarget);
+      alert("失败项重试完成，已开始 ZIP 打包");
     },
     ext(url) {
       const m = url.match(/\.(jpg|jpeg|png|webp|gif|bmp|avif|webm)(\?|$)/i);
