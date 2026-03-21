@@ -16,6 +16,8 @@
 
   const ZIP_LOG_TAG = "[IODP-ZIP]";
   const ZIP_MIME = "application/zip";
+  const FILTER_DEFAULT_MIN = 0;
+  const FILTER_DEFAULT_MAX = 3000;
   // 调整这里可改变“图片本体”与“外边框”的距离，单位是百分比。
   const THUMB_INNER_GAP_REM = 0.5;
   const ZIPJS = globalThis.zip;
@@ -599,16 +601,18 @@
         .filter-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;}
         .filter-group{min-width:320px;flex:1;border:1px solid #d8e7dc;background:#fff;border-radius:8px;padding:8px;}
         .filter-title{font-size:12px;color:#2f4f39;margin-bottom:6px;}
-        .dual-range{position:relative;height:26px;display:flex;align-items:center;}
-        .dual-range .range-track{position:absolute;left:0;right:0;height:4px;background:#dbe8df;border-radius:999px;}
-        .dual-range .range-active{position:absolute;height:6px;background:#9fc6ac;border-radius:999px;}
-        .dual-range input[type="range"]{position:absolute;left:0;right:0;width:100%;background:none;appearance:none;height:26px;margin:0;pointer-events:auto;}
-        .dual-range input[type="range"]::-webkit-slider-thumb{appearance:none;width:14px;height:14px;border-radius:50%;border:1px solid #729b7d;background:#fff;pointer-events:auto;cursor:pointer;}
-        .dual-range input[type="range"]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;border:1px solid #729b7d;background:#fff;pointer-events:auto;cursor:pointer;}
+        .dual-range{position:relative;height:20px;display:flex;align-items:center;justify-content:center;}
+        .dual-range .range-track{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);height:4px;background:#dbe8df;border-radius:999px;z-index:1;}
+        .dual-range .range-active{position:absolute;top:50%;transform:translateY(-50%);height:6px;background:#9fc6ac;border-radius:999px;z-index:2;}
+        .dual-range input[type="range"]{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);width:100%;background:none;-webkit-appearance:none;appearance:none;height:20px;margin:0;padding:0;border:none;pointer-events:none;--thumb-size:8;}
+        .dual-range input[type="range"]::-webkit-slider-thumb{appearance:none;width:8px;height:8px;border-radius:50%;border:1px solid #4a7c5e;background:#fff;pointer-events:auto;cursor:grab;box-shadow:0 1px 3px rgba(0,0,0,0.2);}
+        .dual-range input[type="range"]::-moz-range-thumb{width:8px;height:8px;border-radius:50%;border:1px solid #4a7c5e;background:#fff;pointer-events:auto;cursor:grab;box-shadow:0 1px 3px rgba(0,0,0,0.2);}
         .dual-range input[type="range"]::-webkit-slider-runnable-track{height:4px;background:transparent;border-radius:999px;}
-        .dual-range input[type="range"]::-moz-range-track{height:4px;background:transparent;border-radius:999px;}
-        .dual-range input.range-low{z-index:2;}
-        .dual-range input.range-high{z-index:3;}
+        .dual-range input[type="range"]::-moz-range-track{background:none;border:none;}
+        .dual-range input.range-low{z-index:5;}
+        .dual-range input.range-high{z-index:4;}
+        .dual-range input.range-low:hover{z-index:7;}
+        .dual-range input.range-high:hover{z-index:6;}
         .range-values{display:flex;gap:8px;align-items:center;}
         .range-values input{width:84px;padding:3px 6px;border:1px solid #c8d7cd;border-radius:4px;font-size:12px;}
         .zoom-row{display:flex;align-items:center;gap:10px;}
@@ -867,6 +871,17 @@
       this.syncFilterControls("height");
       this.applyThumbnailScale();
       this.refreshFilterSummary();
+      // 确保初始状态下两个滑块显示在正确位置
+      this.updateSliderZIndex(
+        "width",
+        this.filter.widthLow,
+        this.filter.widthHigh,
+      );
+      this.updateSliderZIndex(
+        "height",
+        this.filter.heightLow,
+        this.filter.heightHigh,
+      );
     },
     onFilterInput(e) {
       const target = e.target;
@@ -899,11 +914,13 @@
           this.filter[highKey],
         );
       } else if (kind === "high") {
-        this.filter[highKey] = Utils.clamp(
+        const newHigh = Utils.clamp(
           Utils.toInt(target.value, max),
           this.filter[lowKey],
           max,
         );
+        this.filter[highKey] = newHigh;
+        this.updateSliderZIndex(dim, this.filter[lowKey], newHigh);
       } else if (kind === "low-input") {
         this.filter[lowKey] = Utils.clamp(
           Utils.toInt(target.value, min),
@@ -911,11 +928,13 @@
           this.filter[highKey],
         );
       } else if (kind === "high-input") {
-        this.filter[highKey] = Utils.clamp(
+        const newHigh = Utils.clamp(
           Utils.toInt(target.value, max),
           this.filter[lowKey],
           max,
         );
+        this.filter[highKey] = newHigh;
+        this.updateSliderZIndex(dim, this.filter[lowKey], newHigh);
       } else {
         return;
       }
@@ -923,6 +942,25 @@
       this.syncFilterControls(dim);
       this.applyFilters();
       this.refreshFilterSummary();
+    },
+    updateSliderZIndex(dim, low, high) {
+      if (!this.shell) return;
+      const highSlider = this.shell.querySelector(
+        `input[data-dim="${dim}"][data-kind="high"]`,
+      );
+      const lowSlider = this.shell.querySelector(
+        `input[data-dim="${dim}"][data-kind="low"]`,
+      );
+      if (!highSlider || !lowSlider) return;
+
+      // 当 high 小于等于 low 时，将 low 放在上面，便于拖动
+      if (high <= low) {
+        highSlider.style.zIndex = "4";
+        lowSlider.style.zIndex = "5";
+      } else {
+        highSlider.style.zIndex = "";
+        lowSlider.style.zIndex = "";
+      }
     },
     applyThumbnailScale() {
       if (!this.shell) return;
@@ -989,6 +1027,9 @@
         activeBar.style.left = `${left}%`;
         activeBar.style.width = `${Math.max(0, right - left)}%`;
       }
+
+      // 动态调整 z-index，确保 low 和 high 滑块都能被点击
+      this.updateSliderZIndex(dim, low, high);
     },
     applyFilters() {
       if (!this.filter) return;
@@ -1006,6 +1047,7 @@
           height <= this.filter.heightHigh;
         const passed = widthPass && heightPass;
         item.style.display = passed ? "" : "none";
+        // 过滤掉时仅取消选中；恢复显示后保持当前状态，不强制改回选中
         if (!passed) {
           const checkbox = item.querySelector('input[type="checkbox"]');
           if (checkbox && checkbox.checked) {
@@ -1028,10 +1070,16 @@
     getDimensionStats(images) {
       const widths = images.map((x) => x.width || 0).filter((n) => n > 0);
       const heights = images.map((x) => x.height || 0).filter((n) => n > 0);
-      const widthMin = widths.length ? Math.min(...widths) : 0;
-      const widthMax = widths.length ? Math.max(...widths) : 1000;
-      const heightMin = heights.length ? Math.min(...heights) : 0;
-      const heightMax = heights.length ? Math.max(...heights) : 1000;
+      const widthMin = FILTER_DEFAULT_MIN;
+      const widthMax = Math.max(
+        FILTER_DEFAULT_MAX,
+        widths.length ? Math.max(...widths) : FILTER_DEFAULT_MIN,
+      );
+      const heightMin = FILTER_DEFAULT_MIN;
+      const heightMax = Math.max(
+        FILTER_DEFAULT_MAX,
+        heights.length ? Math.max(...heights) : FILTER_DEFAULT_MIN,
+      );
       return { widthMin, widthMax, heightMin, heightMax };
     },
     formatSizeText(width, height) {
@@ -1058,8 +1106,9 @@
         thumb.style.aspectRatio = "1 / 1";
       }
     },
-    updateFilterBoundsFromItems() {
+    updateFilterBoundsFromItems(options = {}) {
       if (!this.filter) return;
+      const { forceHighToMax = false } = options;
       const items = [...this.shell.querySelectorAll(".img-item")];
       const widths = items.map((x) => Utils.toInt(x.dataset.width, 0)).filter((
         n,
@@ -1067,27 +1116,31 @@
       const heights = items.map((x) => Utils.toInt(x.dataset.height, 0)).filter(
         (n) => n > 0,
       );
-      if (!widths.length || !heights.length) return;
+
+      const prevWidthMax = this.filter.widthMax;
+      const prevHeightMax = this.filter.heightMax;
 
       const next = {
-        widthMin: Math.min(...widths),
-        widthMax: Math.max(...widths),
-        heightMin: Math.min(...heights),
-        heightMax: Math.max(...heights),
+        widthMin: FILTER_DEFAULT_MIN,
+        widthMax: Math.max(
+          FILTER_DEFAULT_MAX,
+          widths.length ? Math.max(...widths) : FILTER_DEFAULT_MIN,
+        ),
+        heightMin: FILTER_DEFAULT_MIN,
+        heightMax: Math.max(
+          FILTER_DEFAULT_MAX,
+          heights.length ? Math.max(...heights) : FILTER_DEFAULT_MIN,
+        ),
       };
 
       this.filter.widthMin = next.widthMin;
       this.filter.widthMax = next.widthMax;
       this.filter.heightMin = next.heightMin;
       this.filter.heightMax = next.heightMax;
+
       this.filter.widthLow = Utils.clamp(
         this.filter.widthLow,
         next.widthMin,
-        next.widthMax,
-      );
-      this.filter.widthHigh = Utils.clamp(
-        this.filter.widthHigh,
-        this.filter.widthLow,
         next.widthMax,
       );
       this.filter.heightLow = Utils.clamp(
@@ -1095,11 +1148,26 @@
         next.heightMin,
         next.heightMax,
       );
-      this.filter.heightHigh = Utils.clamp(
-        this.filter.heightHigh,
-        this.filter.heightLow,
-        next.heightMax,
-      );
+
+      if (forceHighToMax || this.filter.widthHigh >= prevWidthMax) {
+        this.filter.widthHigh = next.widthMax;
+      } else {
+        this.filter.widthHigh = Utils.clamp(
+          this.filter.widthHigh,
+          this.filter.widthLow,
+          next.widthMax,
+        );
+      }
+
+      if (forceHighToMax || this.filter.heightHigh >= prevHeightMax) {
+        this.filter.heightHigh = next.heightMax;
+      } else {
+        this.filter.heightHigh = Utils.clamp(
+          this.filter.heightHigh,
+          this.filter.heightLow,
+          next.heightMax,
+        );
+      }
 
       for (const dim of ["width", "height"]) {
         const min = this.filter[`${dim}Min`];
@@ -1149,13 +1217,15 @@
           );
           this.updateItemMeta(item, width, height);
           this.updateItemFormat(item, ext);
-          this.updateFilterBoundsFromItems();
+          // 探测过程中逐步扩大最大值范围，并让高位滑块跟随更新。
+          this.updateFilterBoundsFromItems({ forceHighToMax: true });
         } catch {
           // keep current size if probe fails
         }
       });
 
       await promisePool(tasks, 4);
+      this.updateFilterBoundsFromItems({ forceHighToMax: true });
       this.refreshFilterSummary();
       console.info(
         `${ZIP_LOG_TAG} Dimension probe completed for ${items.length} item(s).`,
