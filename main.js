@@ -15,6 +15,7 @@
   "use strict";
 
   const ZIP_LOG_TAG = "[IODP-ZIP]";
+  const ZIP_MIME = "application/zip";
   const ZIPJS = globalThis.zip;
   const ZIPJS_AVAILABLE = !!(
     ZIPJS &&
@@ -54,6 +55,9 @@
     },
     sanitizeFileName(name) {
       return name.replace(/[\\/:*?"<>|]/g, "_").trim();
+    },
+    formatMB(bytes) {
+      return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
     },
   };
 
@@ -153,10 +157,12 @@
     };
   }
 
-  async function buildZipWithZipJs(files, nameResolver) {
-    const zipWriter = new ZIPJS.ZipWriter(
-      new ZIPJS.BlobWriter("application/zip"),
-    );
+  async function addEntriesToZipWriter(
+    zipWriter,
+    files,
+    nameResolver,
+    onEntry,
+  ) {
     const seen = new Set();
 
     for (let i = 0; i < files.length; i++) {
@@ -165,6 +171,95 @@
       await zipWriter.add(name, new ZIPJS.BlobReader(f.blob), {
         level: 0,
       });
+      onEntry?.({
+        index: i,
+        total: files.length,
+        name,
+        bytes: f.blob.size,
+      });
+    }
+  }
+
+  async function buildZipWithZipJsBlob(files, nameResolver, onEntry) {
+    const zipWriter = new ZIPJS.ZipWriter(new ZIPJS.BlobWriter(ZIP_MIME));
+    await addEntriesToZipWriter(zipWriter, files, nameResolver, onEntry);
+    return zipWriter.close();
+  }
+
+  async function buildZipWithZipJsFileStream(
+    files,
+    nameResolver,
+    fileHandle,
+    onEntry,
+  ) {
+    const fileWritable = await fileHandle.createWritable();
+    const zipStream = new TransformStream();
+    const pipePromise = zipStream.readable.pipeTo(fileWritable);
+    const zipWriter = new ZIPJS.ZipWriter(zipStream.writable);
+
+    try {
+      await addEntriesToZipWriter(zipWriter, files, nameResolver, onEntry);
+      await zipWriter.close();
+      await pipePromise;
+    } catch (err) {
+      try {
+        await fileWritable.abort();
+      } catch {
+        // ignore abort errors
+      }
+      throw err;
+    }
+
+    return null;
+  }
+
+  function supportsNativeZipStreaming() {
+    return (
+      typeof globalThis.showSaveFilePicker === "function" &&
+      typeof globalThis.TransformStream === "function"
+    );
+  }
+
+  async function prepareZipOutputTarget(zipName) {
+    if (!supportsNativeZipStreaming()) {
+      console.info(
+        `${ZIP_LOG_TAG} File streaming unavailable. Fallback to Blob download.`,
+      );
+      return { mode: "blob", zipName };
+    }
+
+    try {
+      console.info(
+        `${ZIP_LOG_TAG} Requesting save location for streaming ZIP output...`,
+      );
+      const handle = await globalThis.showSaveFilePicker({
+        suggestedName: zipName,
+        types: [
+          {
+            description: "ZIP Archive",
+            accept: {
+              [ZIP_MIME]: [".zip"],
+            },
+          },
+        ],
+      });
+      console.info(
+        `${ZIP_LOG_TAG} Save location selected. Native streaming output enabled.`,
+      );
+      return { mode: "file-system-stream", zipName, handle };
+    } catch (err) {
+      if (err && err.name === "AbortError") {
+        console.warn(
+          `${ZIP_LOG_TAG} Save dialog canceled. ZIP generation aborted by user.`,
+        );
+        return null;
+      }
+      console.warn(
+        `${ZIP_LOG_TAG} Unable to use native streaming output (${
+          err?.message || "unknown"
+        }). Fallback to Blob download.`,
+      );
+      return { mode: "blob", zipName };
     }
 
     return zipWriter.close();
@@ -393,9 +488,7 @@
   const DownloadManager = {
     saveBlob(blob, filename) {
       console.info(
-        `${ZIP_LOG_TAG} saveBlob: ${filename} (${
-          (blob.size / 1024 / 1024).toFixed(2)
-        } MB)`,
+        `${ZIP_LOG_TAG} saveBlob: ${filename} (${Utils.formatMB(blob.size)})`,
       );
       const blobUrl = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -446,7 +539,7 @@
       this.saveBlob(file.blob, file.filename);
       await new Promise((r) => setTimeout(r, 100));
     },
-    async generateZipAndDownload(files) {
+    async generateZipAndDownload(files, outputTarget) {
       console.info(
         `${ZIP_LOG_TAG} Starting ZIP generation for ${files.length} files...`,
       );
@@ -468,34 +561,74 @@
         console.info(
           `${ZIP_LOG_TAG}     Files added in ${
             addTime.toFixed(0)
-          }ms, total size: ${(totalSize / 1024 / 1024).toFixed(2)} MB`,
+          }ms, total size: ${Utils.formatMB(totalSize)}`,
         );
 
-        // Stage 3: Generate ZIP blob via zip.js only
-        console.info(`${ZIP_LOG_TAG} [3/4] Generating ZIP buffer...`);
+        // Stage 3: Generate ZIP output via zip.js only
+        console.info(`${ZIP_LOG_TAG} [3/4] Generating ZIP output...`);
         const genStart = performance.now();
         const restoreCompat = patchZipJsRuntimeCompat();
-        let zipBlob;
+        let zipBlob = null;
         try {
-          console.info(
-            `${ZIP_LOG_TAG} [3/4] Using zip.js streaming backend...`,
-          );
-          zipBlob = await buildZipWithZipJs(files, this.uniqueName.bind(this));
+          const onEntry = (entry) => {
+            console.info(
+              `${ZIP_LOG_TAG} [3/4] Added ${
+                entry.index + 1
+              }/${entry.total}: ${entry.name} (${Utils.formatMB(entry.bytes)})`,
+            );
+          };
+
+          if (outputTarget?.mode === "file-system-stream") {
+            console.info(
+              `${ZIP_LOG_TAG} [3/4] Using zip.js + File System Access streaming output...`,
+            );
+            await buildZipWithZipJsFileStream(
+              files,
+              this.uniqueName.bind(this),
+              outputTarget.handle,
+              onEntry,
+            );
+          } else {
+            console.info(
+              `${ZIP_LOG_TAG} [3/4] Using zip.js Blob output fallback...`,
+            );
+            zipBlob = await buildZipWithZipJsBlob(
+              files,
+              this.uniqueName.bind(this),
+              onEntry,
+            );
+          }
         } finally {
           restoreCompat();
         }
 
         const genTime = performance.now() - genStart;
-        console.info(
-          `${ZIP_LOG_TAG}     ZIP generated in ${
-            (genTime / 1000).toFixed(3)
-          }s, size: ${(zipBlob.size / 1024 / 1024).toFixed(2)} MB`,
-        );
+        if (zipBlob) {
+          console.info(
+            `${ZIP_LOG_TAG}     ZIP generated in ${
+              (genTime / 1000).toFixed(3)
+            }s, size: ${Utils.formatMB(zipBlob.size)}`,
+          );
+        } else {
+          console.info(
+            `${ZIP_LOG_TAG}     ZIP streamed to disk in ${
+              (genTime / 1000).toFixed(3)
+            }s`,
+          );
+        }
 
         // Stage 4: Download
-        console.info(`${ZIP_LOG_TAG} [4/4] Triggering download...`);
-        const zipName = `images_${Date.now()}.zip`;
-        this.saveBlob(zipBlob, zipName);
+        console.info(`${ZIP_LOG_TAG} [4/4] Finalizing output...`);
+        if (zipBlob) {
+          this.saveBlob(
+            zipBlob,
+            outputTarget?.zipName || `images_${Date.now()}.zip`,
+          );
+        } else {
+          console.info(
+            `${ZIP_LOG_TAG} [4/4] Streaming file is already written to selected path.`,
+          );
+        }
 
         const totalTime = performance.now() - startTime;
         console.info(
@@ -526,6 +659,16 @@
         return;
       }
 
+      const zipName = `images_${Date.now()}.zip`;
+      const outputTarget = await prepareZipOutputTarget(zipName);
+      if (!outputTarget) {
+        alert("已取消保存位置选择，本次下载已中止");
+        return;
+      }
+      console.info(
+        `${ZIP_LOG_TAG} Output target mode: ${outputTarget.mode}`,
+      );
+
       let success = 0, failed = 0;
       const downloadedFiles = [];
 
@@ -555,7 +698,7 @@
       await promisePool(tasks, 3, UI.updateProgress);
 
       if (downloadedFiles.length > 0) {
-        await this.generateZipAndDownload(downloadedFiles);
+        await this.generateZipAndDownload(downloadedFiles, outputTarget);
       }
 
       alert(`下载完成：成功 ${success}，失败 ${failed}`);
