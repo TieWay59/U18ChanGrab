@@ -402,17 +402,31 @@
   const ImageStrategy = {
     extractThumb(img) {
       const a = img.closest("a");
-      const candidates = [
-        img.currentSrc,
-        img.getAttribute("src"),
-        img.dataset?.original,
-        img.getAttribute("data-original"),
-        img.dataset?.src,
-        img.getAttribute("data-src"),
-        a?.getAttribute("href"),
-      ].filter(Boolean);
+      const isLazy = img.classList?.contains("lazy") ||
+        img.getAttribute("class")?.includes("lazy");
 
-      for (const raw of candidates) {
+      // For lazy-loaded images, prioritize data-original to get the actual thumbnail URL
+      const candidates = isLazy
+        ? [
+          img.dataset?.original,
+          img.getAttribute("data-original"),
+          img.currentSrc,
+          img.getAttribute("src"),
+          img.dataset?.src,
+          img.getAttribute("data-src"),
+          a?.getAttribute("href"),
+        ]
+        : [
+          img.currentSrc,
+          img.getAttribute("src"),
+          img.dataset?.original,
+          img.getAttribute("data-original"),
+          img.dataset?.src,
+          img.getAttribute("data-src"),
+          a?.getAttribute("href"),
+        ];
+
+      for (const raw of candidates.filter(Boolean)) {
         const url = Utils.normalizeUrl(raw);
         if (!url) continue;
         if (url.startsWith("about:")) continue;
@@ -708,7 +722,8 @@
         let thumbIndex = 0;
         let objectUrl = "";
         img.src = thumbCandidates[thumbIndex];
-        img.onerror = async () => {
+
+        const triggerNextFallback = async () => {
           thumbIndex += 1;
           if (thumbIndex < thumbCandidates.length) {
             img.src = thumbCandidates[thumbIndex];
@@ -736,6 +751,20 @@
             // keep broken image icon if all fallbacks fail
           }
         };
+
+        img.onload = () => {
+          // Check if the loaded image is actually valid (not a placeholder)
+          const w = img.naturalWidth || 0;
+          const h = img.naturalHeight || 0;
+          if (w < 2 || h < 2) {
+            console.warn(
+              `${ZIP_LOG_TAG} Placeholder image detected (${w}x${h}), triggering fallback.`,
+            );
+            triggerNextFallback();
+          }
+        };
+
+        img.onerror = triggerNextFallback;
 
         const status = document.createElement("div");
         status.className = "img-status";
