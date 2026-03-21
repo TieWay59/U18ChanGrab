@@ -68,6 +68,27 @@
       const n = Number.parseInt(String(value), 10);
       return Number.isFinite(n) ? n : fallback;
     },
+    getImageExtFromUrl(url) {
+      try {
+        const pathname = new URL(url, location.href).pathname;
+        const m = pathname.match(/\.([a-z0-9]{2,5})$/i);
+        return m ? m[1].toLowerCase() : "";
+      } catch {
+        return "";
+      }
+    },
+    mimeToExt(mime) {
+      if (!mime) return "";
+      const map = {
+        "image/jpeg": "jpg",
+        "image/png": "png",
+        "image/webp": "webp",
+        "image/gif": "gif",
+        "image/bmp": "bmp",
+        "image/avif": "avif",
+      };
+      return map[mime.toLowerCase()] || "";
+    },
   };
 
   function probeImageSize(url, timeoutMs = 12000) {
@@ -95,7 +116,12 @@
         const height = img.naturalHeight || 0;
         cleanup();
         if (width > 0 && height > 0) {
-          resolve({ width, height });
+          resolve({
+            width,
+            height,
+            mime: null,
+            ext: Utils.getImageExtFromUrl(url),
+          });
         } else {
           reject(new Error("invalid size"));
         }
@@ -133,7 +159,13 @@
               const height = bitmap.height || 0;
               if (typeof bitmap.close === "function") bitmap.close();
               if (width > 0 && height > 0) {
-                resolve({ width, height });
+                resolve({
+                  width,
+                  height,
+                  mime: blob.type || null,
+                  ext: Utils.mimeToExt(blob.type) ||
+                    Utils.getImageExtFromUrl(url),
+                });
                 return;
               }
             }
@@ -141,7 +173,13 @@
             const blobUrl = URL.createObjectURL(blob);
             try {
               const size = await probeImageSize(blobUrl, timeoutMs);
-              resolve(size);
+              resolve({
+                width: size.width,
+                height: size.height,
+                mime: blob.type || size.mime || null,
+                ext: Utils.mimeToExt(blob.type) || size.ext ||
+                  Utils.getImageExtFromUrl(url),
+              });
             } finally {
               URL.revokeObjectURL(blobUrl);
             }
@@ -362,6 +400,29 @@
   }
 
   const ImageStrategy = {
+    extractThumb(img) {
+      const a = img.closest("a");
+      const candidates = [
+        img.currentSrc,
+        img.getAttribute("src"),
+        img.dataset?.original,
+        img.getAttribute("data-original"),
+        img.dataset?.src,
+        img.getAttribute("data-src"),
+        a?.getAttribute("href"),
+      ].filter(Boolean);
+
+      for (const raw of candidates) {
+        const url = Utils.normalizeUrl(raw);
+        if (!url) continue;
+        if (url.startsWith("about:")) continue;
+        if (/^data:image\/gif/i.test(url)) continue;
+        if (Utils.isImageUrl(url) || url.startsWith("data:image/")) {
+          return url;
+        }
+      }
+      return null;
+    },
     extract(img) {
       const a = img.closest("a");
       const candidates = [
@@ -380,17 +441,44 @@
     },
   };
 
+  function warmupLazyThumbnails() {
+    const lazyImages = document.querySelectorAll("img.lazy[data-original]");
+    lazyImages.forEach((img) => {
+      const src = img.getAttribute("src") || "";
+      const dataOriginal = img.getAttribute("data-original") || "";
+      const looksEmpty = !src ||
+        src === "about:blank" ||
+        /^data:image\/gif/i.test(src) ||
+        /spacer|blank|placeholder|loading/i.test(src);
+
+      if (looksEmpty && dataOriginal) {
+        img.setAttribute("src", dataOriginal);
+      }
+
+      // 强制触发原站 lazyload 逻辑，避免必须滚动到可视区才加载。
+      try {
+        img.dispatchEvent(new Event("scrollstop", { bubbles: true }));
+        img.dispatchEvent(new Event("appear", { bubbles: true }));
+      } catch {
+        // ignore dispatch errors
+      }
+    });
+  }
+
   const ImageCollector = {
     collect() {
       const imgs = Array.from(document.images);
       const results = imgs.map((img) => {
         const original = ImageStrategy.extract(img);
+        const thumb = ImageStrategy.extractThumb(img);
         if (!original) return null;
         return {
-          thumb: img.src,
+          thumb: thumb || original,
           original,
           width: 0,
           height: 0,
+          format: Utils.getImageExtFromUrl(original) ||
+            Utils.getImageExtFromUrl(thumb || "") || "unknown",
         };
       }).filter(Boolean);
       return Utils.uniqBy(results, (x) => x.original);
@@ -460,17 +548,39 @@
       });
   }
 
+  async function fetchImageBlob(url, timeout = 12000) {
+    return await new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        url,
+        method: "GET",
+        responseType: "blob",
+        timeout,
+        onload: (res) => {
+          if (res.status >= 200 && res.status < 300 && res.response) {
+            resolve(res.response);
+          } else {
+            reject(new Error(`HTTP ${res.status}`));
+          }
+        },
+        onerror: () => reject(new Error("preview fetch error")),
+        ontimeout: () => reject(new Error("preview fetch timeout")),
+      });
+    });
+  }
+
   const UI = {
     panel: null,
     shell: null,
+    listContainer: null,
+    footer: null,
     filter: null,
     metaProbeStarted: false,
     thumbnailScale: 100,
     init() {
       GM_addStyle(`
         #img-panel{position:fixed;inset:0;z-index:999999;display:none;background:rgba(18, 24, 22, 0.16);}
-        #img-shell{position:absolute;inset:5%;background:#fff;border:1px solid #c7d6cc;border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,0.18);overflow:auto;--thumb-scale:1;padding-bottom:72px;}
-        #img-shell-close{position:sticky;top:8px;left:100%;margin:8px 10px 0 auto;display:block;z-index:1000000;border:1px solid #c4d4c8;background:#fff;border-radius:8px;padding:4px 10px;cursor:pointer;}
+        #img-shell{position:absolute;inset:5%;background:#fff;border:1px solid #c7d6cc;border-radius:12px;box-shadow:0 18px 50px rgba(0,0,0,0.18);overflow:hidden;--thumb-scale:1;display:flex;flex-direction:column;}
+        #img-shell-close{position:absolute;top:10px;right:10px;display:block;z-index:1000000;border:1px solid #c4d4c8;background:#fff;border-radius:8px;padding:4px 10px;cursor:pointer;}
         #img-filter{position:sticky;top:0;z-index:999998;background:#f7faf8;border-bottom:1px solid #d9e6dc;padding:10px 12px;display:grid;gap:10px;}
         .filter-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;}
         .filter-group{min-width:320px;flex:1;border:1px solid #d8e7dc;background:#fff;border-radius:8px;padding:8px;}
@@ -489,15 +599,22 @@
         .range-values input{width:84px;padding:3px 6px;border:1px solid #c8d7cd;border-radius:4px;font-size:12px;}
         .zoom-row{display:flex;align-items:center;gap:10px;}
         .zoom-row input[type="range"]{width:220px;}
+        .zoom-hint{font-size:12px;color:#516d5c;min-width:130px;}
         .filter-summary{font-size:12px;color:#496153;}
+        #img-list-container{flex:1;overflow:auto;background:#fff;}
         #img-flow{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px;padding:12px;}
+        #img-footer{height:62px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border-top:1px solid #d9e6dc;background:#f8fbf9;}
+        #img-footer-left{display:flex;align-items:center;gap:8px;}
+        #img-footer-progress{width:280px;height:14px;border:1px solid #c7d6cc;background:#fff;border-radius:4px;overflow:hidden;}
+        #img-footer-progress-bar{height:100%;width:0%;background:#4caf50;}
         .img-item{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;border:1px solid #ddd;background:#fff;padding:${THUMB_INNER_GAP_PERCENT}%;cursor:pointer;overflow:hidden;transition:opacity .2s ease,border-color .2s ease;border-radius:10px;}
         .img-item input{display:none;}
         .img-item[data-selected="false"]{opacity:0.48;}
         .img-progress-fill{position:absolute;inset:0;z-index:0;background:linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15));transform-origin:bottom;transform:scaleY(0);transition:transform .18s ease, background .18s ease;border-radius:10px;}
-        .img-thumb{position:relative;z-index:2;display:flex;align-items:center;justify-content:center;background:#fff;padding:1px;border-radius:8px;}
-        .img-item img{max-height:calc(170px * var(--thumb-scale));max-width:calc(280px * var(--thumb-scale));height:auto;width:auto;object-fit:contain;display:block;}
-        .img-progress-text{position:absolute;left:8px;bottom:24px;z-index:3;font-size:11px;line-height:1;color:#2a2a2a;background:rgba(255,255,255,0.72);padding:1px 4px;border-radius:4px;}
+        .img-thumb{position:relative;z-index:2;display:flex;align-items:center;justify-content:center;background:#fff;padding:1px;border-radius:8px;width:calc(220px * var(--thumb-scale));max-width:92vw;}
+        .img-item img{height:100%;width:100%;object-fit:contain;display:block;}
+        .img-progress-text{position:absolute;left:8px;bottom:42px;z-index:3;font-size:11px;line-height:1;color:#2a2a2a;background:rgba(255,255,255,0.72);padding:1px 4px;border-radius:4px;}
+        .img-format{position:absolute;left:8px;bottom:24px;z-index:3;font-size:11px;line-height:1;color:#234;background:rgba(255,255,255,0.72);padding:1px 4px;border-radius:4px;text-transform:uppercase;}
         .img-meta{position:absolute;left:8px;bottom:6px;z-index:3;font-size:11px;line-height:1;color:#334;background:rgba(255,255,255,0.72);padding:1px 4px;border-radius:4px;}
         .img-status{position:absolute;inset:0;z-index:4;background:rgba(255,255,255,0.62);color:#d34b4b;font-size:16px;font-weight:bold;display:none;align-items:center;justify-content:center;cursor:pointer;text-align:center;padding:8px;border-radius:10px;}
         .img-item[data-status="failed"] .img-status{display:flex;}
@@ -541,6 +658,10 @@
     },
     render() {
       this.shell.innerHTML = "";
+      this.listContainer = null;
+      this.footer = null;
+
+      warmupLazyThumbnails();
 
       const closeBtn = document.createElement("button");
       closeBtn.id = "img-shell-close";
@@ -551,9 +672,13 @@
       const images = ImageCollector.collect();
       this.metaProbeStarted = false;
       this.createFilter(images);
+      const listContainer = document.createElement("div");
+      listContainer.id = "img-list-container";
+      this.listContainer = listContainer;
       const flow = document.createElement("div");
       flow.id = "img-flow";
-      this.shell.appendChild(flow);
+      listContainer.appendChild(flow);
+      this.shell.appendChild(listContainer);
       images.forEach((item) => {
         const el = document.createElement("div");
         el.className = "img-item";
@@ -576,7 +701,41 @@
         thumb.className = "img-thumb";
 
         const img = document.createElement("img");
-        img.src = item.thumb;
+        const thumbCandidates = Utils.uniqBy(
+          [item.thumb, item.original].filter(Boolean),
+          (x) => x,
+        );
+        let thumbIndex = 0;
+        let objectUrl = "";
+        img.src = thumbCandidates[thumbIndex];
+        img.onerror = async () => {
+          thumbIndex += 1;
+          if (thumbIndex < thumbCandidates.length) {
+            img.src = thumbCandidates[thumbIndex];
+            console.warn(
+              `${ZIP_LOG_TAG} Thumbnail fallback used: ${
+                thumbCandidates[thumbIndex]
+              }`,
+            );
+            return;
+          }
+
+          // 最后兜底：直接拉取缩略图 blob 作为预览，规避页面懒加载/防盗链影响。
+          try {
+            const blob = await fetchImageBlob(
+              item.thumb || item.original,
+              10000,
+            );
+            if (objectUrl) URL.revokeObjectURL(objectUrl);
+            objectUrl = URL.createObjectURL(blob);
+            img.src = objectUrl;
+            console.warn(
+              `${ZIP_LOG_TAG} Thumbnail blob preview fallback used.`,
+            );
+          } catch {
+            // keep broken image icon if all fallbacks fail
+          }
+        };
 
         const status = document.createElement("div");
         status.className = "img-status";
@@ -586,6 +745,10 @@
         progressText.className = "img-progress-text";
         progressText.textContent = "0%";
 
+        const format = document.createElement("div");
+        format.className = "img-format";
+        format.textContent = (item.format || "unknown").toUpperCase();
+
         const meta = document.createElement("div");
         meta.className = "img-meta";
         meta.textContent = this.formatSizeText(
@@ -593,8 +756,9 @@
           item.height || 0,
         );
 
+        this.updateThumbAspect(el, item.width || 0, item.height || 0);
         thumb.appendChild(img);
-        el.append(checkbox, fill, thumb, progressText, meta, status);
+        el.append(checkbox, fill, thumb, progressText, format, meta, status);
         flow.appendChild(el);
       });
 
@@ -602,9 +766,16 @@
       if (images.length > 0) {
         void this.probeOriginalMeta();
       }
+      this.createFooter();
       this.addProgress();
       this.addButtons();
       this.bindRetry();
+    },
+    createFooter() {
+      const footer = document.createElement("div");
+      footer.id = "img-footer";
+      this.footer = footer;
+      this.shell.appendChild(footer);
     },
     createFilter(images) {
       const stats = this.getDimensionStats(images);
@@ -653,8 +824,9 @@
           </div>
         </div>
         <div class="zoom-row">
+          <span class="zoom-hint">缩放 25% - 500%</span>
           <label for="thumb-zoom-range">缩略图缩放</label>
-          <input id="thumb-zoom-range" data-kind="zoom" type="range" min="100" max="500" step="10" value="${this.thumbnailScale}">
+          <input id="thumb-zoom-range" data-kind="zoom" type="range" min="25" max="500" step="5" value="${this.thumbnailScale}">
           <span id="thumb-zoom-value">${this.thumbnailScale}%</span>
         </div>
         <div class="filter-summary" id="img-filter-summary"></div>
@@ -671,7 +843,11 @@
       const target = e.target;
       if (!(target instanceof HTMLInputElement)) return;
       if (target.dataset.kind === "zoom") {
-        this.thumbnailScale = Utils.clamp(Utils.toInt(target.value, 100), 100, 500);
+        this.thumbnailScale = Utils.clamp(
+          Utils.toInt(target.value, 100),
+          25,
+          500,
+        );
         target.value = String(this.thumbnailScale);
         this.applyThumbnailScale();
         return;
@@ -721,7 +897,10 @@
     },
     applyThumbnailScale() {
       if (!this.shell) return;
-      this.shell.style.setProperty("--thumb-scale", String(this.thumbnailScale / 100));
+      this.shell.style.setProperty(
+        "--thumb-scale",
+        String(this.thumbnailScale / 100),
+      );
       const value = this.shell.querySelector("#thumb-zoom-value");
       if (value) value.textContent = `${this.thumbnailScale}%`;
     },
@@ -835,6 +1014,20 @@
       item.dataset.height = String(height);
       const meta = item.querySelector(".img-meta");
       if (meta) meta.textContent = this.formatSizeText(width, height);
+      this.updateThumbAspect(item, width, height);
+    },
+    updateItemFormat(item, ext) {
+      const format = item.querySelector(".img-format");
+      if (format) format.textContent = (ext || "unknown").toUpperCase();
+    },
+    updateThumbAspect(item, width, height) {
+      const thumb = item.querySelector(".img-thumb");
+      if (!thumb) return;
+      if (width > 0 && height > 0) {
+        thumb.style.aspectRatio = `${width} / ${height}`;
+      } else {
+        thumb.style.aspectRatio = "1 / 1";
+      }
     },
     updateFilterBoundsFromItems() {
       if (!this.filter) return;
@@ -922,10 +1115,11 @@
       const items = [...this.shell.querySelectorAll(".img-item")];
       const tasks = items.map((item) => async () => {
         try {
-          const { width, height } = await probeImageSizeAccurate(
+          const { width, height, ext } = await probeImageSizeAccurate(
             item.dataset.original,
           );
           this.updateItemMeta(item, width, height);
+          this.updateItemFormat(item, ext);
           this.updateFilterBoundsFromItems();
         } catch {
           // keep current size if probe fails
@@ -939,46 +1133,33 @@
       );
     },
     addProgress() {
+      if (!this.footer) return;
+      const left = document.createElement("div");
+      left.id = "img-footer-left";
       const wrap = document.createElement("div");
-      wrap.style.position = "absolute";
-      wrap.style.left = "28px";
-      wrap.style.bottom = "98px";
-      wrap.style.width = "300px";
-      wrap.style.height = "16px";
-      wrap.style.border = "1px solid #ccc";
+      wrap.id = "img-footer-progress";
       const bar = document.createElement("div");
-      bar.id = "img-progress-bar";
-      bar.style.height = "100%";
-      bar.style.width = "0%";
-      bar.style.background = "#4caf50";
+      bar.id = "img-footer-progress-bar";
       wrap.appendChild(bar);
-      this.shell.appendChild(wrap);
+      left.appendChild(wrap);
+      this.footer.appendChild(left);
     },
     updateProgress(finished, total) {
-      const bar = document.getElementById("img-progress-bar");
+      const bar = document.getElementById("img-footer-progress-bar");
       if (bar) bar.style.width = `${Math.round((finished / total) * 100)}%`;
     },
     addButtons() {
+      if (!this.footer) return;
       const downloadBtn = document.createElement("button");
       downloadBtn.textContent = "全部下载";
-      Object.assign(downloadBtn.style, {
-        position: "absolute",
-        left: "20px",
-        bottom: "20px",
-      });
       downloadBtn.onclick = DownloadManager.downloadSelected.bind(
         DownloadManager,
       );
-      this.shell.appendChild(downloadBtn);
+      this.footer.appendChild(downloadBtn);
       const retryBtn = document.createElement("button");
       retryBtn.textContent = "重新下载失败项";
-      Object.assign(retryBtn.style, {
-        position: "absolute",
-        left: "120px",
-        bottom: "20px",
-      });
       retryBtn.onclick = DownloadManager.retryFailed.bind(DownloadManager);
-      this.shell.appendChild(retryBtn);
+      this.footer.appendChild(retryBtn);
     },
     bindRetry() {
       this.panel.onclick = async (e) => {
@@ -988,7 +1169,7 @@
         if (!item || item.dataset.status !== "failed") return;
         status.textContent = "重试中...";
         try {
-          const index = [...this.panel.querySelectorAll(".img-item")].indexOf(
+          const index = [...this.shell.querySelectorAll(".img-item")].indexOf(
             item,
           );
           const filename = DownloadManager.resolveFileName(
