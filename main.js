@@ -16,6 +16,8 @@
 
   const ZIP_LOG_TAG = "[IODP-ZIP]";
   const ZIP_MIME = "application/zip";
+  // 调整这里可改变“图片本体”与“外边框”的距离，单位是百分比。
+  const THUMB_INNER_GAP_PERCENT = 1;
   const ZIPJS = globalThis.zip;
   const ZIPJS_AVAILABLE = !!(
     ZIPJS &&
@@ -59,7 +61,103 @@
     formatMB(bytes) {
       return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
     },
+    clamp(value, min, max) {
+      return Math.min(max, Math.max(min, value));
+    },
+    toInt(value, fallback = 0) {
+      const n = Number.parseInt(String(value), 10);
+      return Number.isFinite(n) ? n : fallback;
+    },
   };
+
+  function probeImageSize(url, timeoutMs = 12000) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      let settled = false;
+
+      const cleanup = () => {
+        img.onload = null;
+        img.onerror = null;
+      };
+
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(new Error("probe timeout"));
+      }, timeoutMs);
+
+      img.onload = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        const width = img.naturalWidth || 0;
+        const height = img.naturalHeight || 0;
+        cleanup();
+        if (width > 0 && height > 0) {
+          resolve({ width, height });
+        } else {
+          reject(new Error("invalid size"));
+        }
+      };
+
+      img.onerror = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        cleanup();
+        reject(new Error("probe failed"));
+      };
+
+      img.src = url;
+    });
+  }
+
+  function probeImageSizeViaBlob(url, timeoutMs = 18000) {
+    return new Promise((resolve, reject) => {
+      GM_xmlhttpRequest({
+        url,
+        method: "GET",
+        responseType: "blob",
+        timeout: timeoutMs,
+        onload: async (res) => {
+          try {
+            if (!(res.status >= 200 && res.status < 300) || !res.response) {
+              reject(new Error(`probe http ${res.status}`));
+              return;
+            }
+            const blob = res.response;
+            if (typeof createImageBitmap === "function") {
+              const bitmap = await createImageBitmap(blob);
+              const width = bitmap.width || 0;
+              const height = bitmap.height || 0;
+              if (typeof bitmap.close === "function") bitmap.close();
+              if (width > 0 && height > 0) {
+                resolve({ width, height });
+                return;
+              }
+            }
+
+            const blobUrl = URL.createObjectURL(blob);
+            try {
+              const size = await probeImageSize(blobUrl, timeoutMs);
+              resolve(size);
+            } finally {
+              URL.revokeObjectURL(blobUrl);
+            }
+          } catch (err) {
+            reject(err);
+          }
+        },
+        onerror: () => reject(new Error("probe blob failed")),
+        ontimeout: () => reject(new Error("probe blob timeout")),
+      });
+    });
+  }
+
+  async function probeImageSizeAccurate(url) {
+    return await probeImageSizeViaBlob(url, 18000);
+  }
 
   function patchZipJsRuntimeCompat() {
     const originalArrayFrom = Array.from;
@@ -288,7 +386,12 @@
       const results = imgs.map((img) => {
         const original = ImageStrategy.extract(img);
         if (!original) return null;
-        return { thumb: img.src, original };
+        return {
+          thumb: img.src,
+          original,
+          width: 0,
+          height: 0,
+        };
       }).filter(Boolean);
       return Utils.uniqBy(results, (x) => x.original);
     },
@@ -359,18 +462,38 @@
 
   const UI = {
     panel: null,
+    filter: null,
+    metaProbeStarted: false,
     init() {
       GM_addStyle(`
         #img-panel{position:fixed;inset:0;background:#fff;z-index:999999;overflow:auto;display:none;}
+        #img-filter{position:sticky;top:0;z-index:999998;background:#f7faf8;border-bottom:1px solid #d9e6dc;padding:10px 12px;display:grid;gap:10px;}
+        .filter-row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;}
+        .filter-group{min-width:320px;flex:1;border:1px solid #d8e7dc;background:#fff;border-radius:8px;padding:8px;}
+        .filter-title{font-size:12px;color:#2f4f39;margin-bottom:6px;}
+        .dual-range{position:relative;height:26px;display:flex;align-items:center;}
+        .dual-range .range-track{position:absolute;left:0;right:0;height:4px;background:#dbe8df;border-radius:999px;}
+        .dual-range .range-active{position:absolute;height:6px;background:#9fc6ac;border-radius:999px;}
+        .dual-range input[type="range"]{position:absolute;left:0;right:0;width:100%;background:none;appearance:none;height:26px;margin:0;pointer-events:auto;}
+        .dual-range input[type="range"]::-webkit-slider-thumb{appearance:none;width:14px;height:14px;border-radius:50%;border:1px solid #729b7d;background:#fff;pointer-events:auto;cursor:pointer;}
+        .dual-range input[type="range"]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;border:1px solid #729b7d;background:#fff;pointer-events:auto;cursor:pointer;}
+        .dual-range input[type="range"]::-webkit-slider-runnable-track{height:4px;background:transparent;border-radius:999px;}
+        .dual-range input[type="range"]::-moz-range-track{height:4px;background:transparent;border-radius:999px;}
+        .dual-range input.range-low{z-index:2;}
+        .dual-range input.range-high{z-index:3;}
+        .range-values{display:flex;gap:8px;align-items:center;}
+        .range-values input{width:84px;padding:3px 6px;border:1px solid #c8d7cd;border-radius:4px;font-size:12px;}
+        .filter-summary{font-size:12px;color:#496153;}
         #img-flow{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px;padding:12px;}
-        .img-item{position:relative;display:flex;align-items:center;justify-content:center;border:1px solid #ddd;background:#fff;padding:8px;cursor:pointer;overflow:hidden;min-height:140px;min-width:140px;transition:opacity .2s ease,border-color .2s ease;}
+        .img-item{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;border:1px solid #ddd;background:#fff;padding:${THUMB_INNER_GAP_PERCENT}%;cursor:pointer;overflow:hidden;transition:opacity .2s ease,border-color .2s ease;border-radius:10px;}
         .img-item input{display:none;}
         .img-item[data-selected="false"]{opacity:0.48;}
-        .img-progress-fill{position:absolute;inset:0;z-index:0;background:linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15));transform-origin:bottom;transform:scaleY(0);transition:transform .18s ease, background .18s ease;}
-        .img-thumb{position:relative;z-index:2;height:120px;display:flex;align-items:center;justify-content:center;background:#fff;padding:3px;}
-        .img-item img{height:120px;width:auto;object-fit:contain;display:block;}
-        .img-progress-text{position:absolute;left:8px;bottom:6px;z-index:3;font-size:11px;line-height:1;color:#2a2a2a;background:rgba(255,255,255,0.72);padding:1px 4px;border-radius:4px;}
-        .img-status{position:absolute;inset:0;z-index:4;background:rgba(255,255,255,0.62);color:#d34b4b;font-size:16px;font-weight:bold;display:none;align-items:center;justify-content:center;cursor:pointer;text-align:center;padding:8px;}
+        .img-progress-fill{position:absolute;inset:0;z-index:0;background:linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15));transform-origin:bottom;transform:scaleY(0);transition:transform .18s ease, background .18s ease;border-radius:10px;}
+        .img-thumb{position:relative;z-index:2;display:flex;align-items:center;justify-content:center;background:#fff;padding:1px;border-radius:8px;}
+        .img-item img{max-height:170px;max-width:280px;height:auto;width:auto;object-fit:contain;display:block;}
+        .img-progress-text{position:absolute;left:8px;bottom:24px;z-index:3;font-size:11px;line-height:1;color:#2a2a2a;background:rgba(255,255,255,0.72);padding:1px 4px;border-radius:4px;}
+        .img-meta{position:absolute;left:8px;bottom:6px;z-index:3;font-size:11px;line-height:1;color:#334;background:rgba(255,255,255,0.72);padding:1px 4px;border-radius:4px;}
+        .img-status{position:absolute;inset:0;z-index:4;background:rgba(255,255,255,0.62);color:#d34b4b;font-size:16px;font-weight:bold;display:none;align-items:center;justify-content:center;cursor:pointer;text-align:center;padding:8px;border-radius:10px;}
         .img-item[data-status="failed"] .img-status{display:flex;}
         .img-item[data-status="downloading"]{border-color:#99c5a5;}
         .img-item[data-status="success"]{border-color:#8dbf99;}
@@ -404,6 +527,8 @@
     render() {
       this.panel.innerHTML = "";
       const images = ImageCollector.collect();
+      this.metaProbeStarted = false;
+      this.createFilter(images);
       const flow = document.createElement("div");
       flow.id = "img-flow";
       this.panel.appendChild(flow);
@@ -415,6 +540,8 @@
         el.dataset.progress = "0";
         el.dataset.indeterminateStep = "0";
         el.dataset.original = item.original;
+        el.dataset.width = String(item.width || 0);
+        el.dataset.height = String(item.height || 0);
 
         const checkbox = document.createElement("input");
         checkbox.type = "checkbox";
@@ -437,13 +564,339 @@
         progressText.className = "img-progress-text";
         progressText.textContent = "0%";
 
+        const meta = document.createElement("div");
+        meta.className = "img-meta";
+        meta.textContent = this.formatSizeText(
+          item.width || 0,
+          item.height || 0,
+        );
+
         thumb.appendChild(img);
-        el.append(checkbox, fill, thumb, progressText, status);
+        el.append(checkbox, fill, thumb, progressText, meta, status);
         flow.appendChild(el);
       });
+
+      this.applyFilters();
+      if (images.length > 0) {
+        void this.probeOriginalMeta();
+      }
       this.addProgress();
       this.addButtons();
       this.bindRetry();
+    },
+    createFilter(images) {
+      const stats = this.getDimensionStats(images);
+      this.filter = {
+        widthMin: stats.widthMin,
+        widthMax: stats.widthMax,
+        widthLow: stats.widthMin,
+        widthHigh: stats.widthMax,
+        heightMin: stats.heightMin,
+        heightMax: stats.heightMax,
+        heightLow: stats.heightMin,
+        heightHigh: stats.heightMax,
+      };
+
+      const wrap = document.createElement("div");
+      wrap.id = "img-filter";
+      wrap.innerHTML = `
+        <div class="filter-row">
+          <div class="filter-group" data-dim="width">
+            <div class="filter-title">宽度过滤（px）</div>
+            <div class="dual-range">
+              <div class="range-track"></div>
+              <div class="range-active" data-dim="width"></div>
+              <input class="range-low" data-dim="width" data-kind="low" type="range" min="${this.filter.widthMin}" max="${this.filter.widthMax}" value="${this.filter.widthLow}">
+              <input class="range-high" data-dim="width" data-kind="high" type="range" min="${this.filter.widthMin}" max="${this.filter.widthMax}" value="${this.filter.widthHigh}">
+            </div>
+            <div class="range-values">
+              <input data-dim="width" data-kind="low-input" type="number" min="${this.filter.widthMin}" max="${this.filter.widthMax}" value="${this.filter.widthLow}">
+              <span>到</span>
+              <input data-dim="width" data-kind="high-input" type="number" min="${this.filter.widthMin}" max="${this.filter.widthMax}" value="${this.filter.widthHigh}">
+            </div>
+          </div>
+          <div class="filter-group" data-dim="height">
+            <div class="filter-title">高度过滤（px）</div>
+            <div class="dual-range">
+              <div class="range-track"></div>
+              <div class="range-active" data-dim="height"></div>
+              <input class="range-low" data-dim="height" data-kind="low" type="range" min="${this.filter.heightMin}" max="${this.filter.heightMax}" value="${this.filter.heightLow}">
+              <input class="range-high" data-dim="height" data-kind="high" type="range" min="${this.filter.heightMin}" max="${this.filter.heightMax}" value="${this.filter.heightHigh}">
+            </div>
+            <div class="range-values">
+              <input data-dim="height" data-kind="low-input" type="number" min="${this.filter.heightMin}" max="${this.filter.heightMax}" value="${this.filter.heightLow}">
+              <span>到</span>
+              <input data-dim="height" data-kind="high-input" type="number" min="${this.filter.heightMin}" max="${this.filter.heightMax}" value="${this.filter.heightHigh}">
+            </div>
+          </div>
+        </div>
+        <div class="filter-summary" id="img-filter-summary"></div>
+      `;
+
+      wrap.addEventListener("input", (e) => this.onFilterInput(e));
+      this.panel.appendChild(wrap);
+      this.syncFilterControls("width");
+      this.syncFilterControls("height");
+      this.refreshFilterSummary();
+    },
+    onFilterInput(e) {
+      const target = e.target;
+      if (!(target instanceof HTMLInputElement)) return;
+      const dim = target.dataset.dim;
+      const kind = target.dataset.kind;
+      if (!dim || !kind || !this.filter) return;
+
+      const minKey = `${dim}Min`;
+      const maxKey = `${dim}Max`;
+      const lowKey = `${dim}Low`;
+      const highKey = `${dim}High`;
+      const min = this.filter[minKey];
+      const max = this.filter[maxKey];
+
+      if (kind === "low") {
+        this.filter[lowKey] = Utils.clamp(
+          Utils.toInt(target.value, min),
+          min,
+          this.filter[highKey],
+        );
+      } else if (kind === "high") {
+        this.filter[highKey] = Utils.clamp(
+          Utils.toInt(target.value, max),
+          this.filter[lowKey],
+          max,
+        );
+      } else if (kind === "low-input") {
+        this.filter[lowKey] = Utils.clamp(
+          Utils.toInt(target.value, min),
+          min,
+          this.filter[highKey],
+        );
+      } else if (kind === "high-input") {
+        this.filter[highKey] = Utils.clamp(
+          Utils.toInt(target.value, max),
+          this.filter[lowKey],
+          max,
+        );
+      } else {
+        return;
+      }
+
+      this.syncFilterControls(dim);
+      this.applyFilters();
+      this.refreshFilterSummary();
+    },
+    syncFilterControls(dim) {
+      if (!this.filter) return;
+      const low = this.filter[`${dim}Low`];
+      const high = this.filter[`${dim}High`];
+      const realMin = this.filter[`${dim}Min`];
+      const realMax = this.filter[`${dim}Max`];
+      const locked = realMin === realMax;
+      const displayMin = locked ? realMin - 1 : realMin;
+      const displayMax = locked ? realMax + 1 : realMax;
+      const displayLow = locked ? displayMin : low;
+      const displayHigh = locked ? displayMax : high;
+      const lowSlider = this.panel.querySelector(
+        `input[data-dim="${dim}"][data-kind="low"]`,
+      );
+      const highSlider = this.panel.querySelector(
+        `input[data-dim="${dim}"][data-kind="high"]`,
+      );
+      const lowInput = this.panel.querySelector(
+        `input[data-dim="${dim}"][data-kind="low-input"]`,
+      );
+      const highInput = this.panel.querySelector(
+        `input[data-dim="${dim}"][data-kind="high-input"]`,
+      );
+      if (lowSlider) {
+        lowSlider.min = String(displayMin);
+        lowSlider.max = String(displayMax);
+        lowSlider.value = String(displayLow);
+        lowSlider.disabled = locked;
+      }
+      if (highSlider) {
+        highSlider.min = String(displayMin);
+        highSlider.max = String(displayMax);
+        highSlider.value = String(displayHigh);
+        highSlider.disabled = locked;
+      }
+      if (lowInput) {
+        lowInput.value = String(low);
+        lowInput.disabled = locked;
+      }
+      if (highInput) {
+        highInput.value = String(high);
+        highInput.disabled = locked;
+      }
+
+      const activeBar = this.panel.querySelector(
+        `.range-active[data-dim="${dim}"]`,
+      );
+      if (activeBar) {
+        const min = displayMin;
+        const max = displayMax;
+        const span = Math.max(1, max - min);
+        const left = ((displayLow - min) / span) * 100;
+        const right = ((displayHigh - min) / span) * 100;
+        activeBar.style.left = `${left}%`;
+        activeBar.style.width = `${Math.max(0, right - left)}%`;
+      }
+    },
+    applyFilters() {
+      if (!this.filter) return;
+      const items = [...this.panel.querySelectorAll(".img-item")];
+      for (const item of items) {
+        const width = Utils.toInt(item.dataset.width, 0);
+        const height = Utils.toInt(item.dataset.height, 0);
+        if (width <= 0 || height <= 0) {
+          item.style.display = "";
+          continue;
+        }
+        const widthPass = width >= this.filter.widthLow &&
+          width <= this.filter.widthHigh;
+        const heightPass = height >= this.filter.heightLow &&
+          height <= this.filter.heightHigh;
+        const passed = widthPass && heightPass;
+        item.style.display = passed ? "" : "none";
+        if (!passed) {
+          const checkbox = item.querySelector('input[type="checkbox"]');
+          if (checkbox && checkbox.checked) {
+            checkbox.checked = false;
+            this.setItemSelected(item, false);
+          }
+        }
+      }
+    },
+    refreshFilterSummary() {
+      if (!this.filter) return;
+      const summary = this.panel.querySelector("#img-filter-summary");
+      if (!summary) return;
+      const total = this.panel.querySelectorAll(".img-item").length;
+      const visible = [...this.panel.querySelectorAll(".img-item")]
+        .filter((item) => item.style.display !== "none").length;
+      summary.textContent =
+        `显示 ${visible} / ${total}，宽度 ${this.filter.widthLow}-${this.filter.widthHigh}px，高度 ${this.filter.heightLow}-${this.filter.heightHigh}px`;
+    },
+    getDimensionStats(images) {
+      const widths = images.map((x) => x.width || 0).filter((n) => n > 0);
+      const heights = images.map((x) => x.height || 0).filter((n) => n > 0);
+      const widthMin = widths.length ? Math.min(...widths) : 0;
+      const widthMax = widths.length ? Math.max(...widths) : 1000;
+      const heightMin = heights.length ? Math.min(...heights) : 0;
+      const heightMax = heights.length ? Math.max(...heights) : 1000;
+      return { widthMin, widthMax, heightMin, heightMax };
+    },
+    formatSizeText(width, height) {
+      if (width > 0 && height > 0) return `${width} x ${height}`;
+      return "尺寸探测中";
+    },
+    updateItemMeta(item, width, height) {
+      item.dataset.width = String(width);
+      item.dataset.height = String(height);
+      const meta = item.querySelector(".img-meta");
+      if (meta) meta.textContent = this.formatSizeText(width, height);
+    },
+    updateFilterBoundsFromItems() {
+      if (!this.filter) return;
+      const items = [...this.panel.querySelectorAll(".img-item")];
+      const widths = items.map((x) => Utils.toInt(x.dataset.width, 0)).filter((
+        n,
+      ) => n > 0);
+      const heights = items.map((x) => Utils.toInt(x.dataset.height, 0)).filter(
+        (n) => n > 0,
+      );
+      if (!widths.length || !heights.length) return;
+
+      const next = {
+        widthMin: Math.min(...widths),
+        widthMax: Math.max(...widths),
+        heightMin: Math.min(...heights),
+        heightMax: Math.max(...heights),
+      };
+
+      this.filter.widthMin = next.widthMin;
+      this.filter.widthMax = next.widthMax;
+      this.filter.heightMin = next.heightMin;
+      this.filter.heightMax = next.heightMax;
+      this.filter.widthLow = Utils.clamp(
+        this.filter.widthLow,
+        next.widthMin,
+        next.widthMax,
+      );
+      this.filter.widthHigh = Utils.clamp(
+        this.filter.widthHigh,
+        this.filter.widthLow,
+        next.widthMax,
+      );
+      this.filter.heightLow = Utils.clamp(
+        this.filter.heightLow,
+        next.heightMin,
+        next.heightMax,
+      );
+      this.filter.heightHigh = Utils.clamp(
+        this.filter.heightHigh,
+        this.filter.heightLow,
+        next.heightMax,
+      );
+
+      for (const dim of ["width", "height"]) {
+        const min = this.filter[`${dim}Min`];
+        const max = this.filter[`${dim}Max`];
+        const lowSlider = this.panel.querySelector(
+          `input[data-dim="${dim}"][data-kind="low"]`,
+        );
+        const highSlider = this.panel.querySelector(
+          `input[data-dim="${dim}"][data-kind="high"]`,
+        );
+        const lowInput = this.panel.querySelector(
+          `input[data-dim="${dim}"][data-kind="low-input"]`,
+        );
+        const highInput = this.panel.querySelector(
+          `input[data-dim="${dim}"][data-kind="high-input"]`,
+        );
+        if (lowSlider) {
+          lowSlider.min = String(min);
+          lowSlider.max = String(max);
+        }
+        if (highSlider) {
+          highSlider.min = String(min);
+          highSlider.max = String(max);
+        }
+        if (lowInput) {
+          lowInput.min = String(min);
+          lowInput.max = String(max);
+        }
+        if (highInput) {
+          highInput.min = String(min);
+          highInput.max = String(max);
+        }
+        this.syncFilterControls(dim);
+      }
+
+      this.applyFilters();
+      this.refreshFilterSummary();
+    },
+    async probeOriginalMeta() {
+      if (this.metaProbeStarted) return;
+      this.metaProbeStarted = true;
+      const items = [...this.panel.querySelectorAll(".img-item")];
+      const tasks = items.map((item) => async () => {
+        try {
+          const { width, height } = await probeImageSizeAccurate(
+            item.dataset.original,
+          );
+          this.updateItemMeta(item, width, height);
+          this.updateFilterBoundsFromItems();
+        } catch {
+          // keep current size if probe fails
+        }
+      });
+
+      await promisePool(tasks, 4);
+      this.refreshFilterSummary();
+      console.info(
+        `${ZIP_LOG_TAG} Dimension probe completed for ${items.length} item(s).`,
+      );
     },
     addProgress() {
       const wrap = document.createElement("div");
@@ -510,7 +963,9 @@
           DownloadManager.currentFiles.set(item, file);
           UI.markItemSuccess(item);
           const selected = DownloadManager.getSelectedItems();
-          const pendingFailed = selected.filter((x) => x.dataset.status === "failed").length;
+          const pendingFailed = selected.filter((x) =>
+            x.dataset.status === "failed"
+          ).length;
           if (pendingFailed === 0) {
             console.info(
               `${ZIP_LOG_TAG} All selected images are ready after retry. You can continue to ZIP.`,
@@ -558,7 +1013,8 @@
 
       item.dataset.progress = String(ratio);
       fill.style.transform = `scaleY(${ratio})`;
-      fill.style.background = "linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15))";
+      fill.style.background =
+        "linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15))";
       if (label) label.textContent = `${Math.round(ratio * 100)}%`;
     },
     markItemDownloading(item) {
@@ -573,7 +1029,8 @@
       const label = item.querySelector(".img-progress-text");
       const status = item.querySelector(".img-status");
       fill.style.transform = "scaleY(1)";
-      fill.style.background = "linear-gradient(to top, rgba(144,210,160,0.72), rgba(144,210,160,0.26))";
+      fill.style.background =
+        "linear-gradient(to top, rgba(144,210,160,0.72), rgba(144,210,160,0.26))";
       if (label) label.textContent = "100%";
       if (status) status.textContent = "下载失败，点击重试";
     },
@@ -583,7 +1040,8 @@
       const fill = item.querySelector(".img-progress-fill");
       const label = item.querySelector(".img-progress-text");
       fill.style.transform = "scaleY(1)";
-      fill.style.background = "linear-gradient(to top, rgba(233,166,166,0.72), rgba(233,166,166,0.24))";
+      fill.style.background =
+        "linear-gradient(to top, rgba(233,166,166,0.72), rgba(233,166,166,0.24))";
       if (label) label.textContent = "失败";
     },
     resetItemForDownload(item) {
@@ -594,7 +1052,8 @@
       const label = item.querySelector(".img-progress-text");
       const status = item.querySelector(".img-status");
       fill.style.transform = "scaleY(0)";
-      fill.style.background = "linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15))";
+      fill.style.background =
+        "linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15))";
       if (label) label.textContent = "0%";
       if (status) status.textContent = "下载失败，点击重试";
     },
@@ -871,7 +1330,8 @@
       await promisePool(tasks, 3, UI.updateProgress);
 
       const selectedItems = this.getSelectedItems();
-      const stillFailed = selectedItems.filter((item) => item.dataset.status === "failed").length;
+      const stillFailed =
+        selectedItems.filter((item) => item.dataset.status === "failed").length;
       if (stillFailed > 0) {
         alert(`重试完成，但仍有 ${stillFailed} 张失败，暂不打包 ZIP。`);
         return;
