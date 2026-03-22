@@ -12,7 +12,7 @@
     "deno:check": "deno check src/main.ts",
     "ci:static": "pnpm fmt:check && pnpm lint && pnpm deno:check",
     "build": "pnpm fmt && pnpm typecheck && vite build",
-    "dev": "pnpm fmt && pnpm typecheck && vite dev",
+    "dev": "vite dev",
     "preview": "vite preview"
   },
   "dependencies": {
