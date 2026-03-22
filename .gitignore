@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+CODE_ANALYSIS_REPORT.md
+FIXME_CHECKLIST.md
+P0_P1_REPAIR_PLAN.md

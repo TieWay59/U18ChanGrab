@@ -52,7 +52,6 @@
 </template>
 
 <script setup lang="ts">
-// @ts-nocheck: transitional Vue migration keeps template types permissive while preserving behavior.
 import { onMounted } from 'vue';
 import { useImageDownloaderUi } from './useImageDownloaderUi.ts';
 import UiFilterPanel from './components/UiFilterPanel.vue';
@@ -64,7 +63,9 @@ const props = defineProps<{
   onDownload: () => Promise<void> | void;
 }>();
 
-const ui = useImageDownloaderUi();
+type UseImageDownloaderUi = ReturnType<typeof useImageDownloaderUi>;
+
+const ui: UseImageDownloaderUi = useImageDownloaderUi();
 const panelVisible = ui.panelVisible;
 const hasRendered = ui.hasRendered;
 const shellStyle = ui.shellStyle;
@@ -106,7 +107,7 @@ function onDownloadTimeoutSecondsChange(value: number): void {
 function toggleItemSelection(item: { selected: boolean }, event: Event): void {
   const target = event.target as HTMLElement;
   if (target.closest('.img-status')) return;
-  ui.updateImageSelected(item as never, !item.selected);
+  ui.updateImageSelected(item, !item.selected);
 }
 
 onMounted(() => {

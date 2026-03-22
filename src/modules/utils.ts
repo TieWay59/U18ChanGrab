@@ -57,6 +57,112 @@ export const Utils = {
   },
 };
 
+export function patchIterableRuntimeCompat(logTag = '[Compat]'): () => void {
+  const originalArrayFrom = Array.from;
+  const originalArrayEntries = Array.prototype.entries;
+  const originalObjectFromEntries = Object.fromEntries;
+
+  const safeArrayFrom: typeof Array.from = (
+    source: unknown,
+    mapFn?: (v: unknown, i: number) => unknown,
+    thisArg?: unknown,
+  ) => {
+    if (source == null) return [];
+    const out: unknown[] = [];
+    const mapper = typeof mapFn === 'function'
+      ? (v: unknown, i: number) => mapFn.call(thisArg, v, i)
+      : (v: unknown) => v;
+
+    const iterable = source as { [Symbol.iterator]?: () => IterableIterator<unknown> };
+    const iter = iterable[Symbol.iterator];
+    if (typeof iter === 'function') {
+      let i = 0;
+      for (const item of source as Iterable<unknown>) {
+        out.push(mapper(item, i++));
+      }
+      return out;
+    }
+
+    const arrayLike = source as { length?: number; [key: number]: unknown };
+    const len = Number(arrayLike.length) || 0;
+    for (let i = 0; i < len; i++) {
+      out.push(mapper(arrayLike[i], i));
+    }
+    return out;
+  };
+
+  const safeEntries = function* safeEntries(this: ArrayLike<unknown>) {
+    for (let i = 0; i < this.length; i++) {
+      yield [i, this[i]] as [number, unknown];
+    }
+  };
+
+  const safeFromEntries: typeof Object.fromEntries = (entries: Iterable<readonly unknown[]>) => {
+    const obj: Record<string, unknown> = {};
+    for (const pair of entries) {
+      if (Array.isArray(pair) && pair.length >= 2) {
+        obj[String(pair[0])] = pair[1];
+      }
+    }
+    return obj;
+  };
+
+  let patchedArrayFrom = false;
+  let patchedArrayEntries = false;
+  let patchedFromEntries = false;
+
+  try {
+    const probe = Array.from(new Set([1, 2]));
+    if (!probe || typeof probe.entries !== 'function') {
+      Array.from = safeArrayFrom;
+      patchedArrayFrom = true;
+    }
+  } catch {
+    Array.from = safeArrayFrom;
+    patchedArrayFrom = true;
+  }
+
+  try {
+    const iterator = [1, 2].entries();
+    const validIterator = !!iterator &&
+      typeof iterator.next === 'function' &&
+      typeof iterator[Symbol.iterator] === 'function' &&
+      iterator[Symbol.iterator]() === iterator;
+    if (!validIterator) {
+      const arrayProtoAny = Array.prototype as unknown as Record<string, unknown>;
+      arrayProtoAny.entries = safeEntries;
+      patchedArrayEntries = true;
+    }
+  } catch {
+    const arrayProtoAny = Array.prototype as unknown as Record<string, unknown>;
+    arrayProtoAny.entries = safeEntries;
+    patchedArrayEntries = true;
+  }
+
+  if (typeof Object.fromEntries !== 'function') {
+    Object.fromEntries = safeFromEntries;
+    patchedFromEntries = true;
+  }
+
+  if (patchedArrayFrom || patchedArrayEntries || patchedFromEntries) {
+    console.warn(
+      `${logTag} Applied runtime compatibility patches. arrayFrom=${patchedArrayFrom}, arrayEntries=${patchedArrayEntries}, fromEntries=${patchedFromEntries}`,
+    );
+  }
+
+  return () => {
+    Array.from = originalArrayFrom;
+    Array.prototype.entries = originalArrayEntries;
+    if (patchedFromEntries) {
+      if (typeof originalObjectFromEntries === 'function') {
+        Object.fromEntries = originalObjectFromEntries;
+      } else {
+        delete (Object as unknown as Record<string, unknown>).fromEntries;
+      }
+    }
+  };
+}
+
 export function parseImageMetaFromText(text: string): ParsedImageMeta | null {
   if (!text) return null;
   const normalized = String(text).replace(/\s+/g, ' ');

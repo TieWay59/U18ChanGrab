@@ -1,6 +1,7 @@
 import { unsafeWindow } from './gm.ts';
 import { ZIP_LOG_TAG, ZIP_MIME } from './constants.ts';
 import type { DownloadedFile, ZipEntryProgress, ZipJsApi, ZipOutputTarget } from './types.ts';
+import { patchIterableRuntimeCompat } from './utils.ts';
 
 const GLOBAL_SCOPE: Record<string, unknown> = typeof globalThis !== 'undefined'
   ? (globalThis as Record<string, unknown>)
@@ -217,6 +218,7 @@ export async function generateZipAndDownload(
 
     console.info(`${ZIP_LOG_TAG} [3/4] Generating ZIP output...`);
     const genStart = performance.now();
+    const restoreCompat = patchIterableRuntimeCompat(ZIP_LOG_TAG);
     let zipBlob: Blob | null = null;
     try {
       const onEntry = (entry: ZipEntryProgress) => {
@@ -235,7 +237,7 @@ export async function generateZipAndDownload(
         zipBlob = await buildZipWithZipJsBlob(files, nameResolver, onEntry);
       }
     } finally {
-      // restore normal operation
+      restoreCompat();
     }
 
     const genTime = performance.now() - genStart;

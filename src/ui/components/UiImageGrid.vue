@@ -38,19 +38,25 @@
 
 <script setup lang="ts">
 interface UiImageItem {
-  id: string;
-  selected: boolean;
-  status: string;
-  thumbReady: boolean;
+  thumb: string;
   original: string;
-  progress: number;
-  thumbSrc: string;
   width: number;
   height: number;
-  format: string;
   fileSizeText: string;
   fileSizeBytes: number;
+  format: string;
+  id: string;
+  selected: boolean;
+  status: 'pending' | 'downloading' | 'success' | 'failed';
+  thumbReady: boolean;
+  progress: number;
+  indeterminateStep: number;
+  thumbSrc: string;
+  thumbCandidates: string[];
+  thumbIndex: number;
   errorText: string;
+  visible: boolean;
+  objectUrl?: string;
 }
 
 const props = defineProps<{

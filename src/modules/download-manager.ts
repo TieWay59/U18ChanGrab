@@ -1,4 +1,3 @@
-// @ts-nocheck: legacy migrated download workflow remains intentionally dynamic for now.
 import {
   DOWNLOAD_MAX_RETRIES_DEFAULT,
   DOWNLOAD_TIMEOUT_DEFAULT_SECONDS,
@@ -8,11 +7,49 @@ import {
 } from './constants.ts';
 import { GM_getResourceText } from './gm.ts';
 import { createDownloadTask } from './network.ts';
+import type { DownloadedFile } from './types.ts';
+import type { ImageDownloaderUI } from './ui.ts';
 import { Utils } from './utils.ts';
 import { checkZipJsAvailability, generateZipAndDownload, prepareZipOutputTarget } from './zip.ts';
 
+type ThrottleOptions = {
+  limit: number;
+  interval: number;
+  strict: boolean;
+  onDelay?: () => void;
+};
+
+type ThrottleFn = (
+  item: HTMLElement,
+  filename: string,
+  timeoutMs: number,
+) => Promise<DownloadedFile>;
+
+type ThrottleFactory = (options: ThrottleOptions) => (fn: ThrottleFn) => ThrottleFn;
+
+type QueueJob = {
+  item: HTMLElement;
+  filename: string;
+  attempts: number;
+  done: boolean;
+};
+
+type BatchResult = {
+  success: number;
+  failed: number;
+  downloadedFiles: DownloadedFile[];
+  totalAttempts: number;
+};
+
 export class DownloadManager {
-  constructor(ui) {
+  ui: ImageDownloaderUI;
+  throttleFactory: ThrottleFactory | null;
+  throttledDownload: ThrottleFn | null;
+  throttledDownloadLimit: number;
+  throttledRandomDelayMaxSeconds: number;
+  maxRetryCount: number;
+
+  constructor(ui: ImageDownloaderUI) {
     this.ui = ui;
     this.throttleFactory = null;
     this.throttledDownload = null;
@@ -21,7 +58,7 @@ export class DownloadManager {
     this.maxRetryCount = DOWNLOAD_MAX_RETRIES_DEFAULT;
   }
 
-  async loadThrottleFactoryFromResource() {
+  async loadThrottleFactoryFromResource(): Promise<ThrottleFactory | null> {
     if (typeof GM_getResourceText !== 'function') return null;
     const esmCode = GM_getResourceText(P_THROTTLE_RESOURCE_KEY);
     if (!esmCode || typeof esmCode !== 'string') return null;
@@ -30,22 +67,24 @@ export class DownloadManager {
     const blobUrl = URL.createObjectURL(blob);
     try {
       const mod = await import(blobUrl);
-      const factory = mod?.default || mod;
+      const factory = (mod as Record<string, unknown>).default ?? mod;
       return typeof factory === 'function' ? factory : null;
     } finally {
       URL.revokeObjectURL(blobUrl);
     }
   }
 
-  async loadThrottleFactory() {
+  async loadThrottleFactory(): Promise<ThrottleFactory> {
     if (this.throttleFactory) return this.throttleFactory;
 
-    let factory = (typeof globalThis.pThrottle === 'function' && globalThis.pThrottle) || null;
+    let factory: unknown = typeof (globalThis as Record<string, unknown>).pThrottle === 'function'
+      ? (globalThis as Record<string, unknown>).pThrottle
+      : null;
 
     if (!factory) {
       try {
         const mod = await import('p-throttle');
-        const fromLocal = mod?.default || mod;
+        const fromLocal = (mod as Record<string, unknown>).default ?? mod;
         if (typeof fromLocal === 'function') {
           factory = fromLocal;
         }
@@ -61,17 +100,20 @@ export class DownloadManager {
 
     if (!factory) {
       const mod = await import(P_THROTTLE_MODULE_URL);
-      factory = mod?.default || mod;
+      factory = (mod as Record<string, unknown>).default ?? mod;
     }
 
     if (typeof factory !== 'function') {
       throw new Error('p-throttle factory is not available');
     }
-    this.throttleFactory = factory;
-    return factory;
+    this.throttleFactory = factory as ThrottleFactory;
+    return this.throttleFactory;
   }
 
-  async ensureThrottledDownload(limitPerMinute, randomDelayMaxSeconds) {
+  async ensureThrottledDownload(
+    limitPerMinute: number,
+    randomDelayMaxSeconds: number,
+  ): Promise<ThrottleFn> {
     const limit = Utils.clamp(Utils.toInt(limitPerMinute, 20), 1, 60);
     const randomMax = Utils.clamp(Utils.toInt(randomDelayMaxSeconds, 10), 0, 20);
     if (
@@ -105,7 +147,7 @@ export class DownloadManager {
     return this.throttledDownload;
   }
 
-  async runRateLimitedBatch(items, prefix) {
+  async runRateLimitedBatch(items: HTMLElement[], prefix: string): Promise<BatchResult> {
     const limitPerMinute = this.ui.getDownloadRateLimit();
     const randomDelayMaxSeconds = this.ui.getRandomDelayMaxSeconds();
     const timeoutSeconds = this.ui.getDownloadTimeoutSeconds();
@@ -121,12 +163,12 @@ export class DownloadManager {
     let completed = 0;
     let success = 0;
     const total = items.length;
-    const downloadedFiles = [];
+    const downloadedFiles: DownloadedFile[] = [];
     let totalAttempts = 0;
 
-    const queue = items.map((item, i) => ({
+    const queue: QueueJob[] = items.map((item, i) => ({
       item,
-      filename: this.resolveFileName(item.dataset.original, i, prefix),
+      filename: this.resolveFileName(item.dataset.original ?? '', i, prefix),
       attempts: 0,
       done: false,
     }));
@@ -194,7 +236,7 @@ export class DownloadManager {
     }
   }
 
-  saveBlob(blob, filename) {
+  saveBlob(blob: Blob, filename: string): void {
     console.info(`${ZIP_LOG_TAG} saveBlob: ${filename} (${Utils.formatMB(blob.size)})`);
     const blobUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -207,7 +249,7 @@ export class DownloadManager {
     console.info(`${ZIP_LOG_TAG} Download triggered: ${filename}`);
   }
 
-  uniqueName(filename, seen) {
+  uniqueName(filename: string, seen: Set<string>): string {
     if (!seen.has(filename)) {
       seen.add(filename);
       return filename;
@@ -225,7 +267,7 @@ export class DownloadManager {
     return candidate;
   }
 
-  resolveFileName(url, index, prefix = 'image') {
+  resolveFileName(url: string, index: number, prefix = 'image'): string {
     try {
       const parsed = new URL(url);
       const raw = parsed.pathname.split('/').pop() || '';
@@ -238,9 +280,17 @@ export class DownloadManager {
     return `${prefix}_${index + 1}${this.ext(url)}`;
   }
 
-  async downloadOne(item, filename, timeoutMs = DOWNLOAD_TIMEOUT_DEFAULT_SECONDS * 1000) {
+  async downloadOne(
+    item: HTMLElement,
+    filename: string,
+    timeoutMs = DOWNLOAD_TIMEOUT_DEFAULT_SECONDS * 1000,
+  ): Promise<DownloadedFile> {
+    const originalUrl = item.dataset.original;
+    if (!originalUrl) {
+      throw new Error('missing original image url');
+    }
     this.ui.markItemDownloading(item);
-    const blob = await createDownloadTask(item.dataset.original, {
+    const blob = await createDownloadTask(originalUrl, {
       timeoutMs,
       onProgress: ({ loaded, total, lengthComputable }) => {
         this.ui.updateItemProgress(item, loaded, total, lengthComputable);
@@ -251,7 +301,7 @@ export class DownloadManager {
     return { blob, filename };
   }
 
-  async downloadSelected() {
+  async downloadSelected(): Promise<void> {
     console.info(`${ZIP_LOG_TAG} Download started...`);
 
     if (!(await checkZipJsAvailability())) {
@@ -274,7 +324,7 @@ export class DownloadManager {
     }
 
     let success = 0;
-    const downloadedFiles = [];
+    const downloadedFiles: DownloadedFile[] = [];
     let totalAttempts = 0;
 
     items.forEach((item) => {
@@ -311,7 +361,7 @@ export class DownloadManager {
     alert(`下载完成：成功 ${success}，总尝试 ${totalAttempts}`);
   }
 
-  ext(url) {
+  ext(url: string): string {
     const m = url.match(/\.(jpg|jpeg|png|webp|gif|bmp|avif|webm)(\?|$)/i);
     return m ? `.${m[1]}` : '.jpg';
   }

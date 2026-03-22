@@ -1,6 +1,7 @@
-// @ts-nocheck: Vue adapter bridges existing download manager API to refactored SFC UI.
 import { createApp } from 'vue';
+import type { App } from 'vue';
 import ImageDownloaderPanel from '../ui/ImageDownloaderPanel.vue';
+import type { DownloadProgressMeta } from './types.ts';
 
 type PanelExposed = {
   toggle: () => void;
@@ -11,7 +12,7 @@ type PanelExposed = {
   getDownloadRateLimit: () => number;
   getRandomDelayMaxSeconds: () => number;
   getDownloadTimeoutSeconds: () => number;
-  updateProgress: (finished: number, total: number, meta?: unknown) => void;
+  updateProgress: (finished: number, total: number, meta?: DownloadProgressMeta) => void;
   clearDownloadStatusText: () => void;
   updateItemProgress: (
     item: HTMLElement,
@@ -25,17 +26,19 @@ type PanelExposed = {
   resetItemForDownload: (item: HTMLElement) => void;
 };
 
-export class ImageDownloaderUI {
-  downloadHandler = null;
-  app = null;
-  vm = null;
-  host = null;
+type DownloadHandler = () => Promise<void> | void;
 
-  setDownloadHandler(handler) {
+export class ImageDownloaderUI {
+  downloadHandler: DownloadHandler | null = null;
+  app: App<Element> | null = null;
+  vm: PanelExposed | null = null;
+  host: HTMLDivElement | null = null;
+
+  setDownloadHandler(handler: DownloadHandler): void {
     this.downloadHandler = handler;
   }
 
-  init() {
+  init(): void {
     if (this.host) return;
 
     const host = document.createElement('div');
@@ -53,7 +56,7 @@ export class ImageDownloaderUI {
     const vm = app.mount(host);
     this.host = host;
     this.app = app;
-    this.vm = vm as PanelExposed;
+    this.vm = vm as unknown as PanelExposed;
   }
 
   ensureVm(): PanelExposed {
@@ -63,59 +66,64 @@ export class ImageDownloaderUI {
     return this.vm;
   }
 
-  toggle() {
+  toggle(): void {
     this.ensureVm().toggle();
   }
 
-  close() {
+  close(): void {
     this.ensureVm().close();
   }
 
-  getAllItems() {
+  getAllItems(): HTMLElement[] {
     return this.ensureVm().getAllItems();
   }
 
-  getSelectedItems() {
+  getSelectedItems(): HTMLElement[] {
     return this.ensureVm().getSelectedItems();
   }
 
-  getDownloadRateLimit() {
+  getDownloadRateLimit(): number {
     return this.ensureVm().getDownloadRateLimit();
   }
 
-  getRandomDelayMaxSeconds() {
+  getRandomDelayMaxSeconds(): number {
     return this.ensureVm().getRandomDelayMaxSeconds();
   }
 
-  getDownloadTimeoutSeconds() {
+  getDownloadTimeoutSeconds(): number {
     return this.ensureVm().getDownloadTimeoutSeconds();
   }
 
-  updateProgress(finished, total, meta = null) {
+  updateProgress(finished: number, total: number, meta?: DownloadProgressMeta): void {
     this.ensureVm().updateProgress(finished, total, meta);
   }
 
-  clearDownloadStatusText() {
+  clearDownloadStatusText(): void {
     this.ensureVm().clearDownloadStatusText();
   }
 
-  updateItemProgress(item, loaded, total, lengthComputable) {
+  updateItemProgress(
+    item: HTMLElement,
+    loaded: number,
+    total: number,
+    lengthComputable: boolean,
+  ): void {
     this.ensureVm().updateItemProgress(item, loaded, total, lengthComputable);
   }
 
-  markItemDownloading(item) {
+  markItemDownloading(item: HTMLElement): void {
     this.ensureVm().markItemDownloading(item);
   }
 
-  markItemSuccess(item) {
+  markItemSuccess(item: HTMLElement): void {
     this.ensureVm().markItemSuccess(item);
   }
 
-  markItemFailed(item, isFinal = false) {
+  markItemFailed(item: HTMLElement, isFinal = false): void {
     this.ensureVm().markItemFailed(item, isFinal);
   }
 
-  resetItemForDownload(item) {
+  resetItemForDownload(item: HTMLElement): void {
     this.ensureVm().resetItemForDownload(item);
   }
 }

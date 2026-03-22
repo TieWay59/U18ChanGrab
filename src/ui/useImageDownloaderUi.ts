@@ -168,7 +168,7 @@ export function useImageDownloaderUi() {
     refreshStatusText();
   }
 
-  function updateImageSelected(item: UiImageItem, selected: boolean): void {
+  function updateImageSelected(item: { selected: boolean }, selected: boolean): void {
     item.selected = selected;
     refreshStatusText();
   }
