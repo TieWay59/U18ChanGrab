@@ -4,6 +4,7 @@
     "jszip": "^3.10.1"
   },
   "dependencies": {
-    "@zip.js/zip.js": "^2.6.40"
+    "@zip.js/zip.js": "^2.6.40",
+    "p-throttle": "^8.1.0"
   }
 }
