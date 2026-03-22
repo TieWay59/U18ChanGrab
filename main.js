@@ -632,6 +632,9 @@
         .zoom-row input[type="range"]{width:220px;}
         .zoom-hint{font-size:12px;color:#516d5c;min-width:130px;}
         .filter-summary{font-size:12px;color:#496153;}
+        .filter-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}
+        .filter-btn{border:1px solid #b8ccbe;background:#fff;color:#2f4f39;border-radius:6px;padding:4px 10px;font-size:12px;cursor:pointer;transition:background .2s ease,border-color .2s ease,color .2s ease;}
+        .filter-btn:hover{background:#eef6f1;border-color:#9fbaa8;color:#234033;}
         #img-list-container{flex:1;overflow:auto;background:#fff;}
         #img-flow{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px;padding:12px;}
         #img-footer{min-height:62px;height:auto;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:8px 12px;border-top:1px solid #d9e6dc;background:#f8fbf9;}
@@ -921,9 +924,14 @@
           <span id="thumb-zoom-value">${this.thumbnailScale}%</span>
         </div>
         <div class="filter-summary" id="img-filter-summary"></div>
+        <div class="filter-actions">
+          <button type="button" class="filter-btn" data-kind="select-visible">全选当前筛选结果</button>
+          <button type="button" class="filter-btn" data-kind="invert-visible">反选当前筛选结果</button>
+        </div>
       `;
 
       wrap.addEventListener("input", (e) => this.onFilterInput(e));
+      wrap.addEventListener("click", (e) => this.onFilterAction(e));
       this.shell.appendChild(wrap);
       this.syncFilterControls("width");
       this.syncFilterControls("height");
@@ -999,6 +1007,43 @@
 
       this.syncFilterControls(dim);
       this.applyFilters();
+      this.refreshFilterSummary();
+    },
+    onFilterAction(e) {
+      const btn = e.target.closest("button.filter-btn");
+      if (!btn) return;
+      const kind = btn.dataset.kind;
+      if (kind === "select-visible") {
+        this.selectVisibleItems(true);
+      } else if (kind === "invert-visible") {
+        this.invertVisibleItems();
+      }
+    },
+    getVisibleItems() {
+      if (!this.shell) return [];
+      return [...this.shell.querySelectorAll(".img-item")].filter((item) =>
+        item.style.display !== "none"
+      );
+    },
+    selectVisibleItems(selected) {
+      const visibleItems = this.getVisibleItems();
+      visibleItems.forEach((item) => {
+        const checkbox = item.querySelector('input[type="checkbox"]');
+        if (!checkbox) return;
+        checkbox.checked = selected;
+        this.setItemSelected(item, selected);
+      });
+      this.refreshFilterSummary();
+    },
+    invertVisibleItems() {
+      const visibleItems = this.getVisibleItems();
+      visibleItems.forEach((item) => {
+        const checkbox = item.querySelector('input[type="checkbox"]');
+        if (!checkbox) return;
+        const next = !checkbox.checked;
+        checkbox.checked = next;
+        this.setItemSelected(item, next);
+      });
       this.refreshFilterSummary();
     },
     updateSliderZIndex(dim, low, high) {
@@ -1121,10 +1166,14 @@
       const summary = this.shell.querySelector("#img-filter-summary");
       if (!summary) return;
       const total = this.shell.querySelectorAll(".img-item").length;
-      const visible = [...this.shell.querySelectorAll(".img-item")]
-        .filter((item) => item.style.display !== "none").length;
+      const visibleItems = this.getVisibleItems();
+      const visible = visibleItems.length;
+      const selectedVisible = visibleItems.filter((item) => {
+        const checkbox = item.querySelector('input[type="checkbox"]');
+        return !!checkbox?.checked;
+      }).length;
       summary.textContent =
-        `显示 ${visible} / ${total}，宽度 ${this.filter.widthLow}-${this.filter.widthHigh}px，高度 ${this.filter.heightLow}-${this.filter.heightHigh}px`;
+        `显示 ${visible} / ${total}，已选 ${selectedVisible}，宽度 ${this.filter.widthLow}-${this.filter.widthHigh}px，高度 ${this.filter.heightLow}-${this.filter.heightHigh}px`;
     },
     getDimensionStats(images) {
       const widths = images.map((x) => x.width || 0).filter((n) => n > 0);
@@ -1397,17 +1446,22 @@
     refreshProgressTiles() {
       if (!this.shell) return;
       const allItems = [...this.shell.querySelectorAll(".img-item")];
-      const visibleItems = allItems.filter((item) => item.style.display !== "none");
+      const visibleItems = allItems.filter((item) =>
+        item.style.display !== "none"
+      );
       const selectedVisibleItems = visibleItems.filter((item) => {
         const checkbox = item.querySelector('input[type="checkbox"]');
         return !!checkbox?.checked;
       });
       const totalVisible = visibleItems.length;
-      const loadedVisible = visibleItems.filter((item) => item.dataset.thumbReady === "true").length;
+      const loadedVisible =
+        visibleItems.filter((item) => item.dataset.thumbReady === "true")
+          .length;
       const selectedVisibleCount = selectedVisibleItems.length;
 
       const totalAll = allItems.length;
-      const preloadDoneAll = allItems.filter((item) => item.dataset.thumbReady === "true").length;
+      const preloadDoneAll =
+        allItems.filter((item) => item.dataset.thumbReady === "true").length;
       const preloadReady = totalAll === 0 || preloadDoneAll === totalAll;
 
       const renderTiles = (container) => {
@@ -1428,10 +1482,12 @@
         ? `已加载 ${loadedVisible}/${totalVisible}`
         : `预加载中 ${loadedVisible}/${totalVisible}`;
       if (this.progressStatus) {
-        this.progressStatus.textContent = `${preloadText} | 已选择 ${selectedVisibleCount}`;
+        this.progressStatus.textContent =
+          `${preloadText} | 已选择 ${selectedVisibleCount}`;
       }
       if (this.trayStatus) {
-        this.trayStatus.textContent = `${preloadText} | 已选择 ${selectedVisibleCount}`;
+        this.trayStatus.textContent =
+          `${preloadText} | 已选择 ${selectedVisibleCount}`;
       }
       if (this.downloadBtn) {
         this.downloadBtn.disabled = !preloadReady;
@@ -1700,9 +1756,12 @@
       }
 
       const allItems = [...UI.shell.querySelectorAll(".img-item")];
-      const preloadDone = allItems.filter((item) => item.dataset.thumbReady === "true").length;
+      const preloadDone =
+        allItems.filter((item) => item.dataset.thumbReady === "true").length;
       if (allItems.length > 0 && preloadDone < allItems.length) {
-        alert(`图片仍在预加载中（${preloadDone}/${allItems.length}），请稍后再开始下载`);
+        alert(
+          `图片仍在预加载中（${preloadDone}/${allItems.length}），请稍后再开始下载`,
+        );
         return;
       }
 
@@ -1769,9 +1828,12 @@
     },
     async retryFailed() {
       const allItems = [...UI.shell.querySelectorAll(".img-item")];
-      const preloadDone = allItems.filter((item) => item.dataset.thumbReady === "true").length;
+      const preloadDone =
+        allItems.filter((item) => item.dataset.thumbReady === "true").length;
       if (allItems.length > 0 && preloadDone < allItems.length) {
-        alert(`图片仍在预加载中（${preloadDone}/${allItems.length}），请稍后再重试`);
+        alert(
+          `图片仍在预加载中（${preloadDone}/${allItems.length}），请稍后再重试`,
+        );
         return;
       }
       const failedItems = [
