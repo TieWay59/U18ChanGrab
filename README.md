@@ -1,47 +1,11 @@
-# 项目综述（SPAC）
+# Vue 3 + TypeScript + Vite
 
-## 1. 项目背景
+This template should help get you started developing with Vue 3 and TypeScript in Vite. The template uses Vue 3 `<script setup>` SFCs, check out the [script setup docs](https://v3.vuejs.org/api/sfc-script-setup.html#sfc-script-setup) to learn more.
 
-本项目是一个 Tampermonkey
-脚本，用于图版页面（当前目标站：u18chan）中的图片批量提取与下载。目标是在不依赖前端框架的前提下，提供“可视化选择 +
-限流下载 + ZIP 打包”的轻量方案，降低手工逐张保存成本。
+## Recommended IDE Setup
 
-## 2. 主要功能
+- [VS Code](https://code.visualstudio.com/) + [Vue - Official](https://marketplace.visualstudio.com/items?itemName=Vue.volar) (and disable Vetur).
 
-- 自动扫描页面图片，提取原图地址与缩略图地址，支持常见图片格式。
-- 提供悬浮面板与托盘按钮，支持缩略图预览、单张勾选、筛选结果全选/反选。
-- 支持按宽高范围过滤、缩略图缩放、下载参数配置（每分钟请求数、随机间隔、单图超时）。
-- 下载链路使用 GM_xmlhttpRequest 获取二进制，支持进度可视化。
-- 批量下载后使用 zip.js 生成 ZIP；支持文件流写盘（可用时）与 Blob 回退。
-- 下载任务支持重试上限（默认 10 次），避免无限重试导致流程无法结束。
+## Type Support For `.vue` Imports in TS
 
-## 3. 典型用例
-
-- 用例 A：帖子内少量图片，快速勾选后一键下载并打包。
-- 用例 B：帖子内大量图片，通过分辨率筛选后批量下载。
-- 用例 C：网络不稳定场景，通过限速、随机延迟和重试上限提高成功率。
-
-## 4. 核心逻辑（简版）
-
-1. 初始化 UI 与样式，创建托盘入口。
-2. 打开面板时预热懒加载缩略图并采集页面图片列表。
-3. 用户在面板中筛选与勾选目标图片。
-4. 下载器按限流规则启动异步队列：下载 -> 进度更新 ->
-   失败重试（不超过最大次数）。
-5. 成功文件进入打包阶段：优先文件流写盘，失败则回退 Blob ZIP 下载。
-6. 输出结果并提示“成功数 / 尝试数”。
-
-## 5. 依赖与运行环境
-
-- 运行环境：Tampermonkey（浏览器 userscript 环境）。
-- 关键权限：GM_xmlhttpRequest、GM_addStyle、GM_getResourceText。
-- 目标站匹配：`https://u18chan.com/board/*`。
-- 当前连接白名单：u18chan.com 及其子域。
-- 第三方依赖：
-  - @zip.js/zip.js（ZIP 生成）
-  - p-throttle（下载限流）
-- 本地开发依赖：@types/tampermonkey（类型辅助）。
-
-## 6. 当前版本定位
-
-当前版本已进入“可稳定使用”阶段：功能链路完整，具备限流、超时、重试上限与打包回退机制；同时保留轻量实现，便于后续继续做小步优化。
+TypeScript cannot handle type information for `.vue` imports by default, so we replace the `tsc` CLI with `vue-tsc` for type checking. In editors, we need [Vue - Official](https://marketplace.visualstudio.com/items?itemName=Vue.volar) to make the TypeScript language service aware of `.vue` types.
