@@ -1,15 +1,15 @@
-// @ts-nocheck
+// @ts-nocheck: legacy migrated download workflow remains intentionally dynamic for now.
 import {
   DOWNLOAD_MAX_RETRIES_DEFAULT,
   DOWNLOAD_TIMEOUT_DEFAULT_SECONDS,
   P_THROTTLE_MODULE_URL,
   P_THROTTLE_RESOURCE_KEY,
   ZIP_LOG_TAG,
-} from './constants';
-import { GM_getResourceText } from './gm';
-import { createDownloadTask } from './network';
-import { Utils } from './utils';
-import { checkZipJsAvailability, generateZipAndDownload, prepareZipOutputTarget } from './zip';
+} from './constants.ts';
+import { GM_getResourceText } from './gm.ts';
+import { createDownloadTask } from './network.ts';
+import { Utils } from './utils.ts';
+import { checkZipJsAvailability, generateZipAndDownload, prepareZipOutputTarget } from './zip.ts';
 
 export class DownloadManager {
   constructor(ui) {

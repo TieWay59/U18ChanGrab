@@ -1,10 +1,32 @@
 {
+    "imports": {
+        "$": "npm:vite-plugin-monkey/dist/client",
+        "@zip.js/zip.js": "npm:@zip.js/zip.js",
+        "p-throttle": "npm:p-throttle"
+    },
     "fmt": {
         "lineWidth": 100,
         "indentWidth": 2,
         "semiColons": true,
         "singleQuote": true,
         "proseWrap": "preserve"
+    },
+    "lint": {
+        "include": [
+            "src",
+            "vite.config.ts",
+            "scripts"
+        ],
+        "exclude": [
+            "dist",
+            "node_modules",
+            "ref"
+        ],
+        "rules": {
+            "tags": [
+                "recommended"
+            ]
+        }
     },
     "exclude": [
         "dist",

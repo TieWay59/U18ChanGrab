@@ -1,6 +1,6 @@
-import { DownloadManager } from './download-manager';
-import { ImageDownloaderUI } from './ui';
-import { checkZipJsAvailability } from './zip';
+import { DownloadManager } from './download-manager.ts';
+import { ImageDownloaderUI } from './ui.ts';
+import { checkZipJsAvailability } from './zip.ts';
 
 export function bootstrap(): void {
   void checkZipJsAvailability();

@@ -1,6 +1,6 @@
-import { unsafeWindow } from './gm';
-import { ZIP_LOG_TAG, ZIP_MIME } from './constants';
-import type { DownloadedFile, ZipEntryProgress, ZipJsApi, ZipOutputTarget } from './types';
+import { unsafeWindow } from './gm.ts';
+import { ZIP_LOG_TAG, ZIP_MIME } from './constants.ts';
+import type { DownloadedFile, ZipEntryProgress, ZipJsApi, ZipOutputTarget } from './types.ts';
 
 const GLOBAL_SCOPE: Record<string, unknown> = typeof globalThis !== 'undefined'
   ? (globalThis as Record<string, unknown>)
@@ -37,9 +37,9 @@ function getZipJs(): ZipJsApi | null {
   return null;
 }
 
-async function ensureZipJsLoaded(): Promise<ZipJsApi | null> {
+function ensureZipJsLoaded(): Promise<ZipJsApi | null> {
   const existing = getZipJs();
-  if (existing) return existing;
+  if (existing) return Promise.resolve(existing);
 
   if (!zipLoadPromise) {
     zipLoadPromise = (async () => {

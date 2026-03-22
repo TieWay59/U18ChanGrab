@@ -1,4 +1,4 @@
-import type { ParsedImageMeta, ParsedSizeToken } from './types';
+import type { ParsedImageMeta, ParsedSizeToken } from './types.ts';
 
 export const Utils = {
   isImageUrl(url: string): boolean {

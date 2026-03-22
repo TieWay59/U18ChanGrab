@@ -1,5 +1,5 @@
-import type { ImageItem, ParsedImageMeta } from './types';
-import { parseImageMetaFromText, Utils } from './utils';
+import type { ImageItem, ParsedImageMeta } from './types.ts';
+import { parseImageMetaFromText, Utils } from './utils.ts';
 
 export const ImageStrategy = {
   extractThumb(img: HTMLImageElement): string | null {

@@ -1,5 +1,5 @@
-import { GM_xmlhttpRequest } from './gm';
-import { DOWNLOAD_TIMEOUT_DEFAULT_SECONDS } from './constants';
+import { GM_xmlhttpRequest } from './gm.ts';
+import { DOWNLOAD_TIMEOUT_DEFAULT_SECONDS } from './constants.ts';
 
 interface ProgressPayload {
   loaded: number;

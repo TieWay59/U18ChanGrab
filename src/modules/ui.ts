@@ -1,15 +1,15 @@
-// @ts-nocheck
+// @ts-nocheck: legacy migrated UI is intentionally dynamic and will be typed incrementally.
 import {
   DOWNLOAD_TIMEOUT_DEFAULT_SECONDS,
   FILTER_DEFAULT_MAX,
   FILTER_DEFAULT_MIN,
   THUMB_INNER_GAP_REM,
   ZIP_LOG_TAG,
-} from './constants';
-import { ImageCollector, warmupLazyThumbnails } from './image';
-import { fetchImageBlob } from './network';
-import { GM_addStyle } from './gm';
-import { Utils } from './utils';
+} from './constants.ts';
+import { ImageCollector, warmupLazyThumbnails } from './image.ts';
+import { fetchImageBlob } from './network.ts';
+import { GM_addStyle } from './gm.ts';
+import { Utils } from './utils.ts';
 
 export class ImageDownloaderUI {
   panel = null;
