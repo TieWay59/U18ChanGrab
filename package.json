@@ -1,7 +1,6 @@
 {
   "devDependencies": {
-    "@types/tampermonkey": "^5.0.5",
-    "jszip": "^3.10.1"
+    "@types/tampermonkey": "^5.0.5"
   },
   "dependencies": {
     "@zip.js/zip.js": "^2.6.40",

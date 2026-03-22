@@ -14,6 +14,7 @@
 // ==/UserScript==
 
 /* eslint-env browser, es2021 */
+/* global unsafeWindow, GM_addStyle, GM_xmlhttpRequest, GM_getResourceText */
 
 (function () {
   "use strict";
@@ -175,112 +176,6 @@
     }
 
     return null;
-  }
-
-  function probeImageSize(url, timeoutMs = 12000) {
-    return new Promise((resolve, reject) => {
-      const img = new Image();
-      let settled = false;
-
-      const cleanup = () => {
-        img.onload = null;
-        img.onerror = null;
-      };
-
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        cleanup();
-        reject(new Error("probe timeout"));
-      }, timeoutMs);
-
-      img.onload = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        const width = img.naturalWidth || 0;
-        const height = img.naturalHeight || 0;
-        cleanup();
-        if (width > 0 && height > 0) {
-          resolve({
-            width,
-            height,
-            mime: null,
-            ext: Utils.getImageExtFromUrl(url),
-          });
-        } else {
-          reject(new Error("invalid size"));
-        }
-      };
-
-      img.onerror = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        cleanup();
-        reject(new Error("probe failed"));
-      };
-
-      img.src = url;
-    });
-  }
-
-  function probeImageSizeViaBlob(url, timeoutMs = 18000) {
-    return new Promise((resolve, reject) => {
-      GM_xmlhttpRequest({
-        url,
-        method: "GET",
-        responseType: "blob",
-        timeout: timeoutMs,
-        onload: async (res) => {
-          try {
-            if (!(res.status >= 200 && res.status < 300) || !res.response) {
-              reject(new Error(`probe http ${res.status}`));
-              return;
-            }
-            const blob = res.response;
-            if (typeof createImageBitmap === "function") {
-              const bitmap = await createImageBitmap(blob);
-              const width = bitmap.width || 0;
-              const height = bitmap.height || 0;
-              if (typeof bitmap.close === "function") bitmap.close();
-              if (width > 0 && height > 0) {
-                resolve({
-                  width,
-                  height,
-                  mime: blob.type || null,
-                  ext: Utils.mimeToExt(blob.type) ||
-                    Utils.getImageExtFromUrl(url),
-                });
-                return;
-              }
-            }
-
-            const blobUrl = URL.createObjectURL(blob);
-            try {
-              const size = await probeImageSize(blobUrl, timeoutMs);
-              resolve({
-                width: size.width,
-                height: size.height,
-                mime: blob.type || size.mime || null,
-                ext: Utils.mimeToExt(blob.type) || size.ext ||
-                  Utils.getImageExtFromUrl(url),
-              });
-            } finally {
-              URL.revokeObjectURL(blobUrl);
-            }
-          } catch (err) {
-            reject(err);
-          }
-        },
-        onerror: () => reject(new Error("probe blob failed")),
-        ontimeout: () => reject(new Error("probe blob timeout")),
-      });
-    });
-  }
-
-  async function probeImageSizeAccurate(url) {
-    return await probeImageSizeViaBlob(url, 18000);
   }
 
   function patchZipJsRuntimeCompat() {
@@ -487,27 +382,14 @@
 
   const ImageStrategy = {
     extractThumb(img) {
-      const isLazy = img.classList?.contains("lazy") ||
-        img.getAttribute("class")?.includes("lazy");
-
-      // For lazy-loaded images, prioritize data-original to get the actual thumbnail URL
-      const candidates = isLazy
-        ? [
-          img.dataset?.original,
-          img.getAttribute("data-original"),
-          img.currentSrc,
-          img.getAttribute("src"),
-          img.dataset?.src,
-          img.getAttribute("data-src"),
-        ]
-        : [
-          img.currentSrc,
-          img.getAttribute("src"),
-          img.dataset?.original,
-          img.getAttribute("data-original"),
-          img.dataset?.src,
-          img.getAttribute("data-src"),
-        ];
+      const candidates = [
+        img.dataset?.original,
+        img.getAttribute("data-original"),
+        img.currentSrc,
+        img.getAttribute("src"),
+        img.dataset?.src,
+        img.getAttribute("data-src"),
+      ];
 
       for (const raw of candidates.filter(Boolean)) {
         const url = Utils.normalizeUrl(raw);
@@ -607,44 +489,6 @@
     },
   };
 
-  async function promisePool(tasks, limit, onProgress) {
-    let finished = 0;
-    let index = 0;
-    const total = tasks.length;
-    const workers = new Array(limit).fill(0).map(async () => {
-      while (true) {
-        if (index >= total) break;
-        const cur = index++;
-        try {
-          await tasks[cur]();
-        } finally {
-          finished++;
-          try {
-            onProgress?.(finished, total);
-          } catch (err) {
-            console.warn(`${ZIP_LOG_TAG} Progress callback failed:`, err);
-          }
-        }
-      }
-    });
-    await Promise.all(workers);
-  }
-
-  function withRetry(task, retries = 2) {
-    return async () => {
-      let last;
-      for (let i = 0; i <= retries; i++) {
-        try {
-          return await task();
-        } catch (e) {
-          last = e;
-          if (i < retries) await new Promise((r) => setTimeout(r, 500));
-        }
-      }
-      throw last;
-    };
-  }
-
   function createDownloadTask(url, options = {}) {
     const {
       onProgress,
@@ -707,7 +551,6 @@
     listContainer: null,
     footer: null,
     downloadBtn: null,
-    retryBtn: null,
     progressStatus: null,
     progressGrid: null,
     footerRight: null,
@@ -715,7 +558,6 @@
     randomDelayInput: null,
     timeoutInput: null,
     filter: null,
-    metaProbeStarted: false,
     thumbnailScale: 100,
     downloadRateLimit: 20,
     randomDelayMaxSeconds: 10,
@@ -859,7 +701,6 @@
       this.shell.appendChild(closeBtn);
 
       const images = ImageCollector.collect();
-      this.metaProbeStarted = false;
       this.createFilter(images);
       const listContainer = document.createElement("div");
       listContainer.id = "img-list-container";
@@ -1468,14 +1309,6 @@
       this.applyFilters();
       this.refreshFilterSummary();
     },
-    async probeOriginalMeta() {
-      if (this.metaProbeStarted) return;
-      this.metaProbeStarted = true;
-      // 原图探测已停用：尺寸/大小/格式优先从页面上下文文本解析，避免触发原图流量。
-      this.updateFilterBoundsFromItems({ forceHighToMax: true });
-      this.refreshFilterSummary();
-      console.info(`${ZIP_LOG_TAG} Dimension probe is disabled.`);
-    },
     addProgress() {
       if (!this.footer) return;
       const left = document.createElement("div");
@@ -1596,7 +1429,6 @@
       this.rateInput = rateInput;
       this.randomDelayInput = randomInput;
       this.timeoutInput = timeoutInput;
-      this.retryBtn = null;
       this.footerRight = right;
       this.footer.appendChild(right);
       this.refreshProgressTiles();
@@ -1708,9 +1540,6 @@
         this.downloadBtn.title = preloadReady
           ? ""
           : "请等待所有图片预加载完成后再开始下载";
-      }
-      if (this.retryBtn) {
-        this.retryBtn.disabled = !preloadReady;
       }
       if (this.tray) {
         this.tray.classList.toggle("with-data", this.hasRendered);
@@ -2021,11 +1850,6 @@
       console.debug(`${ZIP_LOG_TAG} Downloaded: ${filename}`);
       return { blob, filename };
     },
-    async downloadSingle(item, filename) {
-      const file = await this.downloadOne(item, filename);
-      this.saveBlob(file.blob, file.filename);
-      await new Promise((r) => setTimeout(r, 100));
-    },
     async generateZipAndDownload(files, outputTarget) {
       console.info(
         `${ZIP_LOG_TAG} Starting ZIP generation for ${files.length} files...`,
@@ -2154,7 +1978,7 @@
         return;
       }
 
-      let success = 0, failed = 0;
+      let success = 0;
       const downloadedFiles = [];
       let totalAttempts = 0;
 
@@ -2163,7 +1987,6 @@
       try {
         const result = await this.runRateLimitedBatch(items, "image");
         success = result.success;
-        failed = result.failed;
         totalAttempts = result.totalAttempts || result.success;
         downloadedFiles.push(...result.downloadedFiles);
       } catch (err) {
@@ -2186,57 +2009,6 @@
       }
 
       alert(`下载完成：成功 ${success}，总尝试 ${totalAttempts}`);
-    },
-    async retryFailed() {
-      const allItems = [...UI.shell.querySelectorAll(".img-item")];
-      const preloadDone =
-        allItems.filter((item) => item.dataset.thumbReady === "true").length;
-      if (allItems.length > 0 && preloadDone < allItems.length) {
-        alert(
-          `图片仍在预加载中（${preloadDone}/${allItems.length}），请稍后再重试`,
-        );
-        return;
-      }
-      const failedItems = [
-        ...UI.panel.querySelectorAll('.img-item[data-status="failed"]'),
-      ].filter((item) => item.querySelector("input").checked);
-      if (failedItems.length === 0) {
-        alert("没有失败项");
-        return;
-      }
-
-      failedItems.forEach((item) => UI.resetItemForDownload(item));
-      try {
-        await this.runRateLimitedBatch(failedItems, "retry");
-      } catch (err) {
-        console.error(`${ZIP_LOG_TAG} Failed to initialize p-throttle:`, err);
-        alert("下载限流组件加载失败，请稍后重试");
-        return;
-      }
-
-      const selectedItems = this.getSelectedItems();
-      const stillFailed =
-        selectedItems.filter((item) => item.dataset.status === "failed").length;
-      if (stillFailed > 0) {
-        alert(`重试完成，但仍有 ${stillFailed} 张失败，暂不打包 ZIP。`);
-        return;
-      }
-
-      const filesForZip = this.getSelectedCachedFiles(selectedItems);
-      if (!filesForZip || filesForZip.length === 0) {
-        alert("重试完成，但可打包文件不足，请重新点击全部下载。");
-        return;
-      }
-
-      const zipName = `images_${Date.now()}.zip`;
-      const outputTarget = await prepareZipOutputTarget(zipName);
-      if (!outputTarget) {
-        alert("已取消保存位置选择，本次 ZIP 打包已中止");
-        return;
-      }
-      console.info(`${ZIP_LOG_TAG} Output target mode: ${outputTarget.mode}`);
-      await this.generateZipAndDownload(filesForZip, outputTarget);
-      alert("失败项重试完成，已开始 ZIP 打包");
     },
     ext(url) {
       const m = url.match(/\.(jpg|jpeg|png|webp|gif|bmp|avif|webm)(\?|$)/i);
