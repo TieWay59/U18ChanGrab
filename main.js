@@ -13,6 +13,8 @@
 
 // ==/UserScript==
 
+/* eslint-env browser, es2021 */
+
 (function () {
   "use strict";
 
@@ -26,7 +28,16 @@
   const FILTER_DEFAULT_MAX = 3000;
   // 调整这里可改变“图片本体”与“外边框”的距离，单位是百分比。
   const THUMB_INNER_GAP_REM = 0.5;
-  const ZIPJS = globalThis.zip;
+  const GLOBAL_SCOPE = typeof globalThis !== "undefined"
+    ? globalThis
+    : typeof unsafeWindow !== "undefined"
+    ? unsafeWindow
+    : typeof window !== "undefined"
+    ? window
+    : typeof self !== "undefined"
+    ? self
+    : {};
+  const ZIPJS = GLOBAL_SCOPE.zip;
   const ZIPJS_AVAILABLE = !!(
     ZIPJS &&
     typeof ZIPJS.ZipWriter === "function" &&
@@ -426,8 +437,8 @@
 
   function supportsNativeZipStreaming() {
     return (
-      typeof globalThis.showSaveFilePicker === "function" &&
-      typeof globalThis.TransformStream === "function"
+      typeof GLOBAL_SCOPE.showSaveFilePicker === "function" &&
+      typeof GLOBAL_SCOPE.TransformStream === "function"
     );
   }
 
@@ -443,7 +454,7 @@
       console.info(
         `${ZIP_LOG_TAG} Requesting save location for streaming ZIP output...`,
       );
-      const handle = await globalThis.showSaveFilePicker({
+      const handle = await GLOBAL_SCOPE.showSaveFilePicker({
         suggestedName: zipName,
         types: [
           {
@@ -1798,8 +1809,8 @@
     async loadThrottleFactory() {
       if (this.throttleFactory) return this.throttleFactory;
 
-      let factory =
-        (typeof globalThis.pThrottle === "function" && globalThis.pThrottle) ||
+      let factory = (typeof GLOBAL_SCOPE.pThrottle === "function" &&
+        GLOBAL_SCOPE.pThrottle) ||
         null;
 
       if (!factory) {
