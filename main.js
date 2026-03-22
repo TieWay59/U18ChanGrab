@@ -21,6 +21,7 @@
   const P_THROTTLE_RESOURCE_KEY = "P_THROTTLE_ESM";
   const P_THROTTLE_MODULE_URL =
     "https://cdn.jsdelivr.net/npm/p-throttle@8.1.0/index.js";
+  const DOWNLOAD_TIMEOUT_DEFAULT_SECONDS = 60;
   const FILTER_DEFAULT_MIN = 0;
   const FILTER_DEFAULT_MAX = 3000;
   // 调整这里可改变“图片本体”与“外边框”的距离，单位是百分比。
@@ -545,14 +546,17 @@
   }
 
   function createDownloadTask(url, options = {}) {
-    const { onProgress } = options;
+    const {
+      onProgress,
+      timeoutMs = DOWNLOAD_TIMEOUT_DEFAULT_SECONDS * 1000,
+    } = options;
     return () =>
       new Promise((resolve, reject) => {
         GM_xmlhttpRequest({
           url,
           method: "GET",
           responseType: "blob",
-          timeout: 15000,
+          timeout: timeoutMs,
           onprogress: (event) => {
             onProgress?.({
               loaded: event?.loaded || 0,
@@ -609,11 +613,13 @@
     footerRight: null,
     rateInput: null,
     randomDelayInput: null,
+    timeoutInput: null,
     filter: null,
     metaProbeStarted: false,
     thumbnailScale: 100,
     downloadRateLimit: 20,
     randomDelayMaxSeconds: 10,
+    downloadTimeoutSeconds: DOWNLOAD_TIMEOUT_DEFAULT_SECONDS,
     downloadStatusText: "",
     hasRendered: false,
     init() {
@@ -741,6 +747,7 @@
       this.progressGrid = null;
       this.rateInput = null;
       this.randomDelayInput = null;
+      this.timeoutInput = null;
 
       warmupLazyThumbnails();
 
@@ -1446,21 +1453,37 @@
       });
       randomWrap.appendChild(randomInput);
 
+      const timeoutWrap = document.createElement("label");
+      timeoutWrap.className = "download-rate-wrap";
+      timeoutWrap.textContent = "单图超时 (秒)";
+
+      const timeoutInput = document.createElement("input");
+      timeoutInput.type = "number";
+      timeoutInput.min = "10";
+      timeoutInput.max = "600";
+      timeoutInput.step = "1";
+      timeoutInput.value = String(this.downloadTimeoutSeconds);
+      timeoutInput.title = "请输入 10-600 之间的整数";
+      timeoutInput.addEventListener("input", () => {
+        const v = Utils.toInt(timeoutInput.value, this.downloadTimeoutSeconds);
+        this.downloadTimeoutSeconds = Utils.clamp(v, 10, 600);
+      });
+      timeoutInput.addEventListener("blur", () => {
+        this.downloadTimeoutSeconds = this.getDownloadTimeoutSeconds();
+      });
+      timeoutWrap.appendChild(timeoutInput);
+
       const downloadBtn = document.createElement("button");
       downloadBtn.textContent = "全部下载";
       downloadBtn.onclick = DownloadManager.downloadSelected.bind(
         DownloadManager,
       );
-      right.append(rateWrap, randomWrap, downloadBtn);
+      right.append(rateWrap, randomWrap, timeoutWrap, downloadBtn);
       this.downloadBtn = downloadBtn;
       this.rateInput = rateInput;
       this.randomDelayInput = randomInput;
-
-      const retryBtn = document.createElement("button");
-      retryBtn.textContent = "重新下载失败项";
-      retryBtn.onclick = DownloadManager.retryFailed.bind(DownloadManager);
-      right.appendChild(retryBtn);
-      this.retryBtn = retryBtn;
+      this.timeoutInput = timeoutInput;
+      this.retryBtn = null;
       this.footerRight = right;
       this.footer.appendChild(right);
       this.refreshProgressTiles();
@@ -1484,42 +1507,19 @@
       this.randomDelayMaxSeconds = clamped;
       return clamped;
     },
+    getDownloadTimeoutSeconds() {
+      if (!this.timeoutInput) return this.downloadTimeoutSeconds;
+      const value = Utils.toInt(
+        this.timeoutInput.value,
+        this.downloadTimeoutSeconds,
+      );
+      const clamped = Utils.clamp(value, 10, 600);
+      this.timeoutInput.value = String(clamped);
+      this.downloadTimeoutSeconds = clamped;
+      return clamped;
+    },
     bindRetry() {
-      this.panel.onclick = async (e) => {
-        const status = e.target.closest(".img-status");
-        if (!status) return;
-        const item = status.closest(".img-item");
-        if (!item || item.dataset.status !== "failed") return;
-        status.textContent = "重试中...";
-        try {
-          const index = [...this.shell.querySelectorAll(".img-item")].indexOf(
-            item,
-          );
-          const filename = DownloadManager.resolveFileName(
-            item.dataset.original,
-            index,
-            "retry",
-          );
-          const file = await withRetry(
-            () => DownloadManager.downloadOne(item, filename),
-            2,
-          )();
-          DownloadManager.currentFiles.set(item, file);
-          UI.markItemSuccess(item);
-          const selected = DownloadManager.getSelectedItems();
-          const pendingFailed = selected.filter((x) =>
-            x.dataset.status === "failed"
-          ).length;
-          if (pendingFailed === 0) {
-            console.info(
-              `${ZIP_LOG_TAG} All selected images are ready after retry. You can continue to ZIP.`,
-            );
-          }
-        } catch (err) {
-          UI.markItemFailed(item);
-          status.textContent = "下载失败，点击重试";
-        }
-      };
+      this.panel.onclick = null;
 
       this.panel.onchange = (e) => {
         const checkbox = e.target.closest('.img-item input[type="checkbox"]');
@@ -1640,7 +1640,7 @@
       fill.style.background =
         "linear-gradient(to top, rgba(144,210,160,0.72), rgba(144,210,160,0.26))";
       if (label) label.textContent = "100%";
-      if (status) status.textContent = "下载失败，点击重试";
+      if (status) status.textContent = "下载失败，队列重试中";
       this.refreshProgressTiles();
     },
     markItemFailed(item) {
@@ -1651,7 +1651,9 @@
       fill.style.transform = "scaleY(1)";
       fill.style.background =
         "linear-gradient(to top, rgba(233,166,166,0.72), rgba(233,166,166,0.24))";
-      if (label) label.textContent = "失败";
+      if (label) label.textContent = "重试中";
+      const status = item.querySelector(".img-status");
+      if (status) status.textContent = "下载失败，队列重试中";
       this.refreshProgressTiles();
     },
     resetItemForDownload(item) {
@@ -1665,7 +1667,7 @@
       fill.style.background =
         "linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15))";
       if (label) label.textContent = "0%";
-      if (status) status.textContent = "下载失败，点击重试";
+      if (status) status.textContent = "下载失败，队列重试中";
       this.refreshProgressTiles();
     },
   };
@@ -1738,9 +1740,9 @@
           );
         },
       });
-      this.throttledDownload = throttle(async (item, filename) => {
+      this.throttledDownload = throttle(async (item, filename, timeoutMs) => {
         try {
-          return await withRetry(() => this.downloadOne(item, filename), 2)();
+          return await this.downloadOne(item, filename, timeoutMs);
         } finally {
           if (randomMax > 0) {
             const waitMs = Math.floor(Math.random() * (randomMax * 1000 + 1));
@@ -1755,55 +1757,80 @@
     async runRateLimitedBatch(items, prefix) {
       const limitPerMinute = UI.getDownloadRateLimit();
       const randomDelayMaxSeconds = UI.getRandomDelayMaxSeconds();
+      const timeoutSeconds = UI.getDownloadTimeoutSeconds();
+      const timeoutMs = timeoutSeconds * 1000;
       const throttledDownload = await this.ensureThrottledDownload(
         limitPerMinute,
         randomDelayMaxSeconds,
       );
       console.info(
-        `${ZIP_LOG_TAG} Rate limit enabled: ${limitPerMinute} download starts per minute, random delay=0-${randomDelayMaxSeconds}s.`,
+        `${ZIP_LOG_TAG} Rate limit enabled: ${limitPerMinute} download starts per minute, random delay=0-${randomDelayMaxSeconds}s, timeout=${timeoutSeconds}s.`,
       );
 
       let success = 0;
-      let failed = 0;
-      let finished = 0;
       const total = items.length;
       const downloadedFiles = [];
+      let totalAttempts = 0;
+
+      const queue = items.map((item, i) => ({
+        item,
+        filename: this.resolveFileName(item.dataset.original, i, prefix),
+        attempts: 0,
+        done: false,
+      }));
+
+      let inFlight = 0;
+      const workerCount = Math.max(1, Math.min(3, total));
 
       UI.updateProgress(0, total, {
-        queueSize: throttledDownload.queueSize || 0,
+        queueSize: queue.length,
         rateLimit: limitPerMinute,
       });
 
-      const tasks = items.map((item, i) =>
-        (async () => {
-          const filename = this.resolveFileName(
-            item.dataset.original,
-            i,
-            prefix,
-          );
+      const workers = new Array(workerCount).fill(0).map(async () => {
+        while (success < total) {
+          const job = queue.shift();
+          if (!job) {
+            await new Promise((resolve) => setTimeout(resolve, 120));
+            continue;
+          }
+          if (job.done) continue;
+
+          job.attempts += 1;
+          totalAttempts += 1;
+          inFlight += 1;
+
           try {
-            const file = await throttledDownload(item, filename);
-            this.currentFiles.set(item, file);
+            const file = await throttledDownload(
+              job.item,
+              job.filename,
+              timeoutMs,
+            );
+            if (job.done) continue;
+            job.done = true;
+            this.currentFiles.set(job.item, file);
             downloadedFiles.push(file);
-            UI.markItemSuccess(item);
+            UI.markItemSuccess(job.item);
             success++;
           } catch {
-            this.currentFiles.delete(item);
-            UI.markItemFailed(item);
-            failed++;
+            if (!job.done) {
+              this.currentFiles.delete(job.item);
+              UI.markItemFailed(job.item);
+              queue.push(job);
+            }
           } finally {
-            finished++;
-            UI.updateProgress(finished, total, {
-              queueSize: throttledDownload.queueSize || 0,
+            inFlight = Math.max(0, inFlight - 1);
+            UI.updateProgress(success, total, {
+              queueSize: queue.length + inFlight,
               rateLimit: limitPerMinute,
             });
           }
-        })()
-      );
+        }
+      });
 
       try {
-        await Promise.all(tasks);
-        return { success, failed, downloadedFiles };
+        await Promise.all(workers);
+        return { success, failed: 0, downloadedFiles, totalAttempts };
       } finally {
         UI.clearDownloadStatusText();
       }
@@ -1865,9 +1892,10 @@
       }
       return files;
     },
-    async downloadOne(item, filename) {
+    async downloadOne(item, filename, timeoutMs = DOWNLOAD_TIMEOUT_DEFAULT_SECONDS * 1000) {
       UI.markItemDownloading(item);
       const blob = await createDownloadTask(item.dataset.original, {
+        timeoutMs,
         onProgress: ({ loaded, total, lengthComputable }) => {
           UI.updateItemProgress(item, loaded, total, lengthComputable);
         },
@@ -2011,6 +2039,7 @@
 
       let success = 0, failed = 0;
       const downloadedFiles = [];
+      let totalAttempts = 0;
 
       items.forEach((item) => UI.resetItemForDownload(item));
 
@@ -2018,18 +2047,11 @@
         const result = await this.runRateLimitedBatch(items, "image");
         success = result.success;
         failed = result.failed;
+        totalAttempts = result.totalAttempts || result.success;
         downloadedFiles.push(...result.downloadedFiles);
       } catch (err) {
         console.error(`${ZIP_LOG_TAG} Failed to initialize p-throttle:`, err);
         alert("下载限流组件加载失败，请稍后重试");
-        return;
-      }
-
-      if (failed > 0) {
-        console.warn(
-          `${ZIP_LOG_TAG} ${failed} selected image(s) failed. ZIP generation blocked.`,
-        );
-        alert(`有 ${failed} 张图片下载失败，已停止 ZIP 打包。请先重试失败项。`);
         return;
       }
 
@@ -2046,7 +2068,7 @@
         await this.generateZipAndDownload(downloadedFiles, outputTarget);
       }
 
-      alert(`下载完成：成功 ${success}，失败 ${failed}`);
+      alert(`下载完成：成功 ${success}，总尝试 ${totalAttempts}`);
     },
     async retryFailed() {
       const allItems = [...UI.shell.querySelectorAll(".img-item")];
