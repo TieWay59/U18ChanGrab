@@ -97,7 +97,74 @@
       };
       return map[mime.toLowerCase()] || "";
     },
+    parseSizeToken(token) {
+      if (!token) return null;
+      const m = String(token).trim().match(/([\d.]+)\s*([kmg])?b/i);
+      if (!m) return null;
+      const value = Number.parseFloat(m[1]);
+      if (!Number.isFinite(value) || value < 0) return null;
+      const unit = (m[2] || "b").toLowerCase();
+      const base = unit === "g"
+        ? 1024 ** 3
+        : unit === "m"
+        ? 1024 ** 2
+        : unit === "k"
+        ? 1024
+        : 1;
+      const bytes = Math.round(value * base);
+      const unitLabel = unit === "g"
+        ? "GB"
+        : unit === "m"
+        ? "MB"
+        : unit === "k"
+        ? "KB"
+        : "B";
+      const normalized = unitLabel === "B"
+        ? `${bytes} B`
+        : `${value.toFixed(2)} ${unitLabel}`;
+      return { bytes, normalized };
+    },
   };
+
+  function parseImageMetaFromText(text) {
+    if (!text) return null;
+    const normalized = String(text).replace(/\s+/g, " ");
+    const candidates = [];
+    const bracketRegex = /\(([^()]{5,220})\)/g;
+    let m = null;
+    while ((m = bracketRegex.exec(normalized))) {
+      candidates.push(m[1]);
+    }
+    candidates.push(normalized);
+
+    for (const raw of candidates) {
+      const segment = String(raw).trim();
+      const sizeToken = segment.match(/([\d.]+\s*[kmg]?b)\b/i)?.[1] || "";
+      const dimMatch = segment.match(/(\d{2,5})\s*[x×]\s*(\d{2,5})/i);
+      const filenameToken =
+        segment.match(/([^,()\s]+\.(jpg|jpeg|png|webp|gif|bmp|avif|webm))\b/i)
+          ?.[1] || "";
+
+      if (!sizeToken && !dimMatch && !filenameToken) continue;
+
+      const size = Utils.parseSizeToken(sizeToken);
+      const width = dimMatch ? Utils.toInt(dimMatch[1], 0) : 0;
+      const height = dimMatch ? Utils.toInt(dimMatch[2], 0) : 0;
+      const ext = filenameToken
+        ? (filenameToken.split(".").pop() || "").toLowerCase()
+        : "";
+
+      return {
+        width,
+        height,
+        ext,
+        fileSizeText: size?.normalized || "",
+        fileSizeBytes: size?.bytes || 0,
+      };
+    }
+
+    return null;
+  }
 
   function probeImageSize(url, timeoutMs = 12000) {
     return new Promise((resolve, reject) => {
@@ -461,6 +528,28 @@
       }
       return null;
     },
+    extractMeta(img) {
+      const a = img.closest("a");
+      const near = img.closest("li, article, tr, td, p, div");
+      const candidates = Utils.uniqBy(
+        [
+          a?.parentElement?.textContent,
+          a?.closest("li, article, tr, td, p, div")?.textContent,
+          near?.textContent,
+          a?.nextSibling?.textContent,
+          a?.previousSibling?.textContent,
+        ].filter(Boolean).map((x) => String(x).trim()).filter((x) =>
+          x.length > 0
+        ),
+        (x) => x,
+      );
+
+      for (const text of candidates) {
+        const meta = parseImageMetaFromText(text);
+        if (meta) return meta;
+      }
+      return null;
+    },
   };
 
   function warmupLazyThumbnails() {
@@ -493,13 +582,16 @@
       const results = imgs.map((img) => {
         const original = ImageStrategy.extract(img);
         const thumb = ImageStrategy.extractThumb(img);
+        const meta = ImageStrategy.extractMeta(img);
         if (!original) return null;
         return {
           thumb: thumb || original,
           original,
-          width: 0,
-          height: 0,
-          format: Utils.getImageExtFromUrl(original) ||
+          width: meta?.width || 0,
+          height: meta?.height || 0,
+          fileSizeText: meta?.fileSizeText || "",
+          fileSizeBytes: meta?.fileSizeBytes || 0,
+          format: meta?.ext || Utils.getImageExtFromUrl(original) ||
             Utils.getImageExtFromUrl(thumb || "") || "unknown",
         };
       }).filter(Boolean);
@@ -681,8 +773,9 @@
         .img-progress-fill{position:absolute;inset:0;z-index:0;background:linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15));transform-origin:bottom;transform:scaleY(0);transition:transform .18s ease, background .18s ease;border-radius:10px;}
         .img-thumb{position:relative;z-index:2;display:flex;align-items:center;justify-content:center;background:transparent;padding:1px;border-radius:8px;width:calc(220px * var(--thumb-scale));max-width:92vw;}
         .img-item img{height:100%;width:100%;object-fit:contain;display:block;}
-        .img-progress-text{position:absolute;left:8px;bottom:42px;z-index:3;font-size:11px;line-height:1;color:#2a2a2a;background:rgba(255,255,255,0.72);padding:1px 4px;border-radius:4px;}
-        .img-format{position:absolute;left:8px;bottom:24px;z-index:3;font-size:11px;line-height:1;color:#234;background:rgba(255,255,255,0.72);padding:1px 4px;border-radius:4px;text-transform:uppercase;}
+        .img-progress-text{position:absolute;left:8px;bottom:60px;z-index:3;font-size:11px;line-height:1;color:#2a2a2a;background:rgba(255,255,255,0.72);padding:1px 4px;border-radius:4px;}
+        .img-format{position:absolute;left:8px;bottom:42px;z-index:3;font-size:11px;line-height:1;color:#234;background:rgba(255,255,255,0.72);padding:1px 4px;border-radius:4px;text-transform:uppercase;}
+        .img-file-size{position:absolute;left:8px;bottom:24px;z-index:3;font-size:11px;line-height:1;color:#2f4f39;background:rgba(255,255,255,0.72);padding:1px 4px;border-radius:4px;}
         .img-meta{position:absolute;left:8px;bottom:6px;z-index:3;font-size:11px;line-height:1;color:#334;background:rgba(255,255,255,0.72);padding:1px 4px;border-radius:4px;}
         .img-status{position:absolute;inset:0;z-index:4;background:rgba(255,255,255,0.62);color:#d34b4b;font-size:16px;font-weight:bold;display:none;align-items:center;justify-content:center;cursor:pointer;text-align:center;padding:8px;border-radius:10px;}
         .img-item[data-status="failed"] .img-status{display:flex;}
@@ -871,9 +964,25 @@
           item.height || 0,
         );
 
+        const fileSize = document.createElement("div");
+        fileSize.className = "img-file-size";
+        fileSize.textContent = this.formatFileSizeText(
+          item.fileSizeText,
+          item.fileSizeBytes,
+        );
+
         this.updateThumbAspect(el, item.width || 0, item.height || 0);
         thumb.appendChild(img);
-        el.append(checkbox, fill, thumb, progressText, format, meta, status);
+        el.append(
+          checkbox,
+          fill,
+          thumb,
+          progressText,
+          format,
+          fileSize,
+          meta,
+          status,
+        );
         flow.appendChild(el);
       });
 
@@ -881,9 +990,6 @@
 
       this.applyFilters();
       this.refreshProgressTiles();
-      if (images.length > 0) {
-        void this.probeOriginalMeta();
-      }
       this.createFooter();
       this.addProgress();
       this.addButtons();
@@ -1216,7 +1322,12 @@
     },
     formatSizeText(width, height) {
       if (width > 0 && height > 0) return `${width} x ${height}`;
-      return "尺寸探测中";
+      return "尺寸未知";
+    },
+    formatFileSizeText(fileSizeText, fileSizeBytes) {
+      if (fileSizeText) return fileSizeText;
+      if (fileSizeBytes > 0) return Utils.formatMB(fileSizeBytes);
+      return "大小未知";
     },
     updateItemMeta(item, width, height) {
       item.dataset.width = String(width);
@@ -1341,27 +1452,10 @@
     async probeOriginalMeta() {
       if (this.metaProbeStarted) return;
       this.metaProbeStarted = true;
-      const items = [...this.shell.querySelectorAll(".img-item")];
-      const tasks = items.map((item) => async () => {
-        try {
-          const { width, height, ext } = await probeImageSizeAccurate(
-            item.dataset.original,
-          );
-          this.updateItemMeta(item, width, height);
-          this.updateItemFormat(item, ext);
-          // 探测过程中逐步扩大最大值范围，并让高位滑块跟随更新。
-          this.updateFilterBoundsFromItems({ forceHighToMax: true });
-        } catch {
-          // keep current size if probe fails
-        }
-      });
-
-      await promisePool(tasks, 4);
+      // 原图探测已停用：尺寸/大小/格式优先从页面上下文文本解析，避免触发原图流量。
       this.updateFilterBoundsFromItems({ forceHighToMax: true });
       this.refreshFilterSummary();
-      console.info(
-        `${ZIP_LOG_TAG} Dimension probe completed for ${items.length} item(s).`,
-      );
+      console.info(`${ZIP_LOG_TAG} Dimension probe is disabled.`);
     },
     addProgress() {
       if (!this.footer) return;
@@ -1892,7 +1986,11 @@
       }
       return files;
     },
-    async downloadOne(item, filename, timeoutMs = DOWNLOAD_TIMEOUT_DEFAULT_SECONDS * 1000) {
+    async downloadOne(
+      item,
+      filename,
+      timeoutMs = DOWNLOAD_TIMEOUT_DEFAULT_SECONDS * 1000,
+    ) {
       UI.markItemDownloading(item);
       const blob = await createDownloadTask(item.dataset.original, {
         timeoutMs,
