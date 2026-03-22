@@ -476,7 +476,6 @@
 
   const ImageStrategy = {
     extractThumb(img) {
-      const a = img.closest("a");
       const isLazy = img.classList?.contains("lazy") ||
         img.getAttribute("class")?.includes("lazy");
 
@@ -489,7 +488,6 @@
           img.getAttribute("src"),
           img.dataset?.src,
           img.getAttribute("data-src"),
-          a?.getAttribute("href"),
         ]
         : [
           img.currentSrc,
@@ -498,7 +496,6 @@
           img.getAttribute("data-original"),
           img.dataset?.src,
           img.getAttribute("data-src"),
-          a?.getAttribute("href"),
         ];
 
       for (const raw of candidates.filter(Boolean)) {
@@ -585,7 +582,7 @@
         const meta = ImageStrategy.extractMeta(img);
         if (!original) return null;
         return {
-          thumb: thumb || original,
+          thumb: thumb || "",
           original,
           width: meta?.width || 0,
           height: meta?.height || 0,
@@ -884,13 +881,15 @@
 
         const img = document.createElement("img");
         const thumbCandidates = Utils.uniqBy(
-          [item.thumb, item.original].filter(Boolean),
+          [item.thumb].filter(Boolean),
           (x) => x,
         );
         let thumbIndex = 0;
         let objectUrl = "";
         let preloadSettled = false;
-        img.src = thumbCandidates[thumbIndex];
+        if (thumbCandidates.length > 0) {
+          img.src = thumbCandidates[thumbIndex];
+        }
 
         const markThumbReady = () => {
           if (preloadSettled) return;
@@ -911,12 +910,15 @@
             return;
           }
 
-          // 最后兜底：直接拉取缩略图 blob 作为预览，规避页面懒加载/防盗链影响。
+          // 最后兜底：仅尝试缩略图 blob，禁止回退到原图，避免下载前原图流量。
+          if (!item.thumb) {
+            const status = el.querySelector(".img-status");
+            if (status) status.textContent = "预览不可用";
+            markThumbReady();
+            return;
+          }
           try {
-            const blob = await fetchImageBlob(
-              item.thumb || item.original,
-              10000,
-            );
+            const blob = await fetchImageBlob(item.thumb, 10000);
             if (objectUrl) URL.revokeObjectURL(objectUrl);
             objectUrl = URL.createObjectURL(blob);
             img.src = objectUrl;
@@ -948,6 +950,12 @@
         const status = document.createElement("div");
         status.className = "img-status";
         status.textContent = "下载失败，点击重试";
+
+        if (thumbCandidates.length === 0) {
+          img.alt = "预览不可用";
+          status.textContent = "预览不可用";
+          markThumbReady();
+        }
 
         const progressText = document.createElement("div");
         progressText.className = "img-progress-text";
