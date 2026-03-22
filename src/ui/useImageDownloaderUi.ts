@@ -175,7 +175,10 @@ export function useImageDownloaderUi() {
 
   function resetData(): void {
     images.forEach((item) => {
-      if (item.objectUrl) URL.revokeObjectURL(item.objectUrl);
+      if (item.objectUrl) {
+        URL.revokeObjectURL(item.objectUrl);
+        item.objectUrl = undefined;
+      }
     });
     images.splice(0, images.length);
     itemElementMap.clear();
@@ -210,6 +213,10 @@ export function useImageDownloaderUi() {
     if (!item.thumb) {
       item.errorText = '预览不可用';
       item.thumbReady = true;
+      if (item.objectUrl) {
+        URL.revokeObjectURL(item.objectUrl);
+        item.objectUrl = undefined;
+      }
       refreshStatusText();
       return;
     }
@@ -220,7 +227,13 @@ export function useImageDownloaderUi() {
       item.objectUrl = URL.createObjectURL(blob);
       item.thumbSrc = item.objectUrl;
       console.warn(`${ZIP_LOG_TAG} Thumbnail blob preview fallback used.`);
-    } catch {
+    } catch (err) {
+      const e = err as Error;
+      console.warn(`${ZIP_LOG_TAG} Thumbnail fetch failed for ${item.thumb}: ${e.message}`);
+      if (item.objectUrl) {
+        URL.revokeObjectURL(item.objectUrl);
+        item.objectUrl = undefined;
+      }
       item.thumbReady = true;
       refreshStatusText();
     }
@@ -316,6 +329,8 @@ export function useImageDownloaderUi() {
   }
 
   function close(): void {
+    resetData();
+    hasRendered.value = false;
     panelVisible.value = false;
   }
 

@@ -243,9 +243,16 @@ export class DownloadManager {
     a.href = blobUrl;
     a.download = filename;
     document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(blobUrl);
+    try {
+      a.click();
+      const delayMs = blob.size > 50 * 1024 * 1024 ? 500 : 100;
+      setTimeout(() => {
+        URL.revokeObjectURL(blobUrl);
+        console.info(`${ZIP_LOG_TAG} Blob URL revoked: ${filename}`);
+      }, delayMs);
+    } finally {
+      a.remove();
+    }
     console.info(`${ZIP_LOG_TAG} Download triggered: ${filename}`);
   }
 
