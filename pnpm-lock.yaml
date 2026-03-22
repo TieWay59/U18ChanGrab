@@ -8,12 +8,18 @@ importers:
 
   .:
     dependencies:
+      '@zip.js/zip.js':
+        specifier: ^2.8.23
+        version: 2.8.23
+      p-throttle:
+        specifier: ^8.1.0
+        version: 8.1.0
       vue:
-        specifier: ^3.5.19
+        specifier: ^3.5.30
         version: 3.5.30(typescript@5.9.3)
     devDependencies:
       '@vitejs/plugin-vue':
-        specifier: ^6.0.1
+        specifier: ^6.0.5
         version: 6.0.5(vite@7.3.1)(vue@3.5.30(typescript@5.9.3))
       typescript:
         specifier: ^5.9.2
@@ -25,7 +31,7 @@ importers:
         specifier: ^7.1.1
         version: 7.1.9(postcss@8.5.8)(vite@7.3.1)
       vue-tsc:
-        specifier: ^3.0.6
+        specifier: ^3.2.6
         version: 3.2.6(typescript@5.9.3)
 
 packages:
@@ -398,6 +404,10 @@ packages:
   '@vue/shared@3.5.30':
     resolution: {integrity: sha512-YXgQ7JjaO18NeK2K9VTbDHaFy62WrObMa6XERNfNOkAhD1F1oDSf3ZJ7K6GqabZ0BvSDHajp8qfS5Sa2I9n8uQ==}
 
+  '@zip.js/zip.js@2.8.23':
+    resolution: {integrity: sha512-RB+RLnxPJFPrGvQ9rgO+4JOcsob6lD32OcF0QE0yg24oeW9q8KnTTNlugcDaIveEcCbclobJcZP+fLQ++sH0bw==}
+    engines: {bun: '>=0.7.0', deno: '>=1.0.0', node: '>=18.0.0'}
+
   acorn-walk@8.3.5:
     resolution: {integrity: sha512-HEHNfbars9v4pgpW6SO1KSPkfoS0xVOM/9UzkJltjlsHZmJasxg8aXkuZa7SMf8vKGIBhpUsPluQSqhJFCqebw==}
     engines: {node: '>=0.4.0'}
@@ -541,6 +551,10 @@ packages:
   open@10.2.0:
     resolution: {integrity: sha512-YgBpdJHPyQ2UE5x+hlSXcnejzAvD0b22U2OuAP+8OnlJT+PjWPxtgmGqKKc+RgTM63U9gN0YzrYc71R2WT/hTA==}
     engines: {node: '>=18'}
+
+  p-throttle@8.1.0:
+    resolution: {integrity: sha512-c1wmXavsHZIC4g1OLhOsafK6jZSAeMo0Ap3yivj59PUcCkpacy5YgWdgIp/dB4vp1JZrfBSsPCR0YuADB+ENLQ==}
+    engines: {node: '>=20'}
 
   path-browserify@1.0.1:
     resolution: {integrity: sha512-b7uo2UCUOYZcnF/3ID0lulOJi/bafxa1xPe7ZPsammBSpjSWQkjNxlt635YGS2MiR9GjvuXCtz2emr3jbsz98g==}
@@ -936,6 +950,8 @@ snapshots:
 
   '@vue/shared@3.5.30': {}
 
+  '@zip.js/zip.js@2.8.23': {}
+
   acorn-walk@8.3.5:
     dependencies:
       acorn: 8.16.0
@@ -1083,6 +1099,8 @@ snapshots:
       define-lazy-prop: 3.0.0
       is-inside-container: 1.0.0
       wsl-utils: 0.1.0
+
+  p-throttle@8.1.0: {}
 
   path-browserify@1.0.1: {}
 

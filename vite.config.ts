@@ -1,22 +1,19 @@
 import { defineConfig } from 'vite';
-import vue from '@vitejs/plugin-vue';
-import monkey, { cdn } from 'vite-plugin-monkey';
+import monkey from 'vite-plugin-monkey';
 
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [
-    vue(),
     monkey({
       entry: 'src/main.ts',
       userscript: {
-        icon: 'https://vitejs.dev/logo.svg',
-        namespace: 'npm/vite-plugin-monkey',
-        match: ['https://www.google.com/'],
-      },
-      build: {
-        externalGlobals: {
-          vue: cdn.jsdelivr('Vue', 'dist/vue.global.prod.js'),
-        },
+        name: 'Image Original Downloader Pro',
+        namespace: 'https://tampermonkey.net/',
+        version: '0.7.0',
+        description: 'Image downloader with zip.js streaming backend',
+        match: ['https://u18chan.com/board/*'],
+        grant: ['GM_addStyle', 'GM_xmlhttpRequest', 'GM_getResourceText'],
+        connect: ['u18chan.com', '*.u18chan.com'],
       },
     }),
   ],

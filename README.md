@@ -1,11 +1,21 @@
-# Vue 3 + TypeScript + Vite
+# U18ChanGrab
 
-This template should help get you started developing with Vue 3 and TypeScript in Vite. The template uses Vue 3 `<script setup>` SFCs, check out the [script setup docs](https://v3.vuejs.org/api/sfc-script-setup.html#sfc-script-setup) to learn more.
+Userscript project based on Vite + TypeScript + vite-plugin-monkey.
 
-## Recommended IDE Setup
+## Scripts
 
-- [VS Code](https://code.visualstudio.com/) + [Vue - Official](https://marketplace.visualstudio.com/items?itemName=Vue.volar) (and disable Vetur).
+- `pnpm dev`: start development mode
+- `pnpm typecheck`: run TypeScript checks for app and node configs
+- `pnpm build`: typecheck + build userscript bundle
+- `pnpm preview`: preview build output
 
-## Type Support For `.vue` Imports in TS
+## Output
 
-TypeScript cannot handle type information for `.vue` imports by default, so we replace the `tsc` CLI with `vue-tsc` for type checking. In editors, we need [Vue - Official](https://marketplace.visualstudio.com/items?itemName=Vue.volar) to make the TypeScript language service aware of `.vue` types.
+- Built userscript file: `dist/u18changrab.user.js`
+
+## Notes
+
+- Runtime dependencies (`@zip.js/zip.js`, `p-throttle`) are installed locally
+  and bundled.
+- Vue dependencies are kept for future migration (`vue`, `@vitejs/plugin-vue`,
+  `vue-tsc`).
