@@ -11,7 +11,6 @@
 // @grant        GM_getResourceText
 // @connect      u18chan.com
 // @connect      *.u18chan.com
-
 // ==/UserScript==
 
 /* eslint-env browser, es2021 */
@@ -1491,7 +1490,7 @@
       fill.style.background =
         "linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15))";
       if (label) label.textContent = "0%";
-      if (status) status.textContent = "下载失败，队列重试中";
+      if (status) status.textContent = "等待下载";
       this.refreshProgressTiles();
     },
   };
