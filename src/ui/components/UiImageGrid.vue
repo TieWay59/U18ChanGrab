@@ -1,0 +1,86 @@
+<template>
+  <div id="img-list-container">
+    <div id="img-flow">
+      <div
+        v-for="item in visibleItems"
+        :key="item.id"
+        class="img-item"
+        :data-item-id="item.id"
+        :data-selected="String(item.selected)"
+        :data-status="item.status"
+        :data-thumb-ready="String(item.thumbReady)"
+        :data-original="item.original"
+        :style="itemStyle(item)"
+        :ref="(el) => setItemRef(item.id, el as HTMLDivElement | null)"
+        @click="onItemClick(item, $event)"
+      >
+        <div class="img-progress-fill" :style="{ transform: `scaleY(${item.progress})` }"></div>
+        <div class="img-thumb" :style="thumbStyle(item)">
+          <img
+            v-if="item.thumbSrc"
+            :src="item.thumbSrc"
+            alt="thumb"
+            @load="onThumbLoad(item, $event)"
+            @error="onThumbError(item)"
+          />
+        </div>
+        <div class="img-progress-text">{{ Math.round(item.progress * 100) }}%</div>
+        <div class="img-format">{{ (item.format || 'unknown').toUpperCase() }}</div>
+        <div class="img-file-size">
+          {{ formatFileSizeText(item.fileSizeText, item.fileSizeBytes) }}
+        </div>
+        <div class="img-meta">{{ formatSizeText(item.width || 0, item.height || 0) }}</div>
+        <div class="img-status">{{ item.errorText }}</div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+interface UiImageItem {
+  id: string;
+  selected: boolean;
+  status: string;
+  thumbReady: boolean;
+  original: string;
+  progress: number;
+  thumbSrc: string;
+  width: number;
+  height: number;
+  format: string;
+  fileSizeText: string;
+  fileSizeBytes: number;
+  errorText: string;
+}
+
+const props = defineProps<{
+  visibleItems: UiImageItem[];
+  setItemRef: (id: string, el: HTMLDivElement | null) => void;
+  onThumbLoad: (item: UiImageItem, event: Event) => void;
+  onThumbError: (item: UiImageItem) => void;
+  formatFileSizeText: (text: string, bytes: number) => string;
+  formatSizeText: (w: number, h: number) => string;
+}>();
+
+const emit = defineEmits<{
+  toggleItem: [item: UiImageItem, event: Event];
+}>();
+
+function onItemClick(item: UiImageItem, event: Event): void {
+  emit('toggleItem', item, event);
+}
+
+function thumbStyle(item: UiImageItem) {
+  if (item.width > 0 && item.height > 0) {
+    return { aspectRatio: `${item.width} / ${item.height}` };
+  }
+  return { aspectRatio: '1 / 1' };
+}
+
+function itemStyle(item: UiImageItem) {
+  if (item.status === 'success') {
+    return { borderColor: '#8dbf99' };
+  }
+  return {};
+}
+</script>

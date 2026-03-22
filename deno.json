@@ -1,4 +1,7 @@
 {
+    "unstable": [
+        "fmt-component"
+    ],
     "imports": {
         "$": "npm:vite-plugin-monkey/dist/client",
         "@zip.js/zip.js": "npm:@zip.js/zip.js",

@@ -1,9 +1,11 @@
 import { defineConfig } from 'vite';
 import monkey from 'vite-plugin-monkey';
+import vue from '@vitejs/plugin-vue';
 
 // https://vitejs.dev/config/
 export default defineConfig({
   plugins: [
+    vue(),
     monkey({
       entry: 'src/main.ts',
       userscript: {

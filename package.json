@@ -5,8 +5,8 @@
   "type": "module",
   "scripts": {
     "typecheck": "vue-tsc -b",
-    "fmt": "deno fmt src docs README.md package.json tsconfig.json tsconfig.app.json tsconfig.node.json vite.config.ts",
-    "fmt:check": "deno fmt --check src docs README.md package.json tsconfig.json tsconfig.app.json tsconfig.node.json vite.config.ts",
+    "fmt": "deno fmt --unstable-component src docs README.md package.json tsconfig.json tsconfig.app.json tsconfig.node.json vite.config.ts",
+    "fmt:check": "deno fmt --unstable-component --check src docs README.md package.json tsconfig.json tsconfig.app.json tsconfig.node.json vite.config.ts",
     "lint": "deno lint",
     "lint:fix": "deno lint --fix",
     "deno:check": "deno check src/main.ts",
