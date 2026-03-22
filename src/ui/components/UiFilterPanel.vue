@@ -1,75 +1,25 @@
 <template>
   <div id="img-filter">
     <div class="filter-row">
-      <div class="filter-group">
-        <div class="filter-title">宽度过滤（px）</div>
-        <div class="dual-range">
-          <div class="range-track"></div>
-          <div class="range-active" :style="rangeActiveStyle('width')"></div>
-          <input
-            type="range"
-            :min="filter.widthMin"
-            :max="filter.widthMax"
-            :value="filter.widthLow"
-            @input="onRangeInput('width', 'low', $event)"
-          />
-          <input
-            type="range"
-            :min="filter.widthMin"
-            :max="filter.widthMax"
-            :value="filter.widthHigh"
-            @input="onRangeInput('width', 'high', $event)"
-          />
-        </div>
-        <div class="range-values">
-          <input
-            type="number"
-            :value="filter.widthLow"
-            @input="onRangeInput('width', 'low', $event)"
-          />
-          <span>到</span>
-          <input
-            type="number"
-            :value="filter.widthHigh"
-            @input="onRangeInput('width', 'high', $event)"
-          />
-        </div>
-      </div>
+      <UiDimensionFilter
+        title="宽度过滤"
+        :min="filter.widthMin"
+        :max="filter.widthMax"
+        :low="filter.widthLow"
+        :high="filter.widthHigh"
+        :disabled="!filterInteractive"
+        @rangeInput="(kind, value) => onDimensionRangeInput('width', kind, value)"
+      />
 
-      <div class="filter-group">
-        <div class="filter-title">高度过滤（px）</div>
-        <div class="dual-range">
-          <div class="range-track"></div>
-          <div class="range-active" :style="rangeActiveStyle('height')"></div>
-          <input
-            type="range"
-            :min="filter.heightMin"
-            :max="filter.heightMax"
-            :value="filter.heightLow"
-            @input="onRangeInput('height', 'low', $event)"
-          />
-          <input
-            type="range"
-            :min="filter.heightMin"
-            :max="filter.heightMax"
-            :value="filter.heightHigh"
-            @input="onRangeInput('height', 'high', $event)"
-          />
-        </div>
-        <div class="range-values">
-          <input
-            type="number"
-            :value="filter.heightLow"
-            @input="onRangeInput('height', 'low', $event)"
-          />
-          <span>到</span>
-          <input
-            type="number"
-            :value="filter.heightHigh"
-            @input="onRangeInput('height', 'high', $event)"
-          />
-        </div>
-      </div>
+      <UiDimensionFilter
+        title="高度过滤"
+        :min="filter.heightMin"
+        :max="filter.heightMax"
+        :low="filter.heightLow"
+        :high="filter.heightHigh"
+        :disabled="!filterInteractive"
+        @rangeInput="(kind, value) => onDimensionRangeInput('height', kind, value)"
+      />
     </div>
 
     <div class="zoom-row">
@@ -89,10 +39,20 @@
 
     <div class="filter-summary">{{ filterSummary }}</div>
     <div class="filter-actions">
-      <button type="button" class="filter-btn" @click="$emit('selectVisible')">
+      <button
+        type="button"
+        class="filter-btn"
+        :disabled="!filterInteractive"
+        @click="$emit('selectVisible')"
+      >
         全选当前筛选结果
       </button>
-      <button type="button" class="filter-btn" @click="$emit('invertVisible')">
+      <button
+        type="button"
+        class="filter-btn"
+        :disabled="!filterInteractive"
+        @click="$emit('invertVisible')"
+      >
         反选当前筛选结果
       </button>
     </div>
@@ -100,6 +60,8 @@
 </template>
 
 <script setup lang="ts">
+import UiDimensionFilter from './UiDimensionFilter.vue';
+
 interface FilterState {
   widthMin: number;
   widthMax: number;
@@ -115,6 +77,7 @@ const props = defineProps<{
   filter: FilterState;
   thumbnailScale: number;
   filterSummary: string;
+  filterInteractive: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -124,27 +87,16 @@ const emit = defineEmits<{
   invertVisible: [];
 }>();
 
-function onRangeInput(dim: 'width' | 'height', kind: 'low' | 'high', event: Event): void {
-  const input = event.target as HTMLInputElement;
-  emit('rangeInput', dim, kind, Number(input.value));
+function onDimensionRangeInput(
+  dim: 'width' | 'height',
+  kind: 'low' | 'high',
+  value: number,
+): void {
+  emit('rangeInput', dim, kind, value);
 }
 
 function onScaleInput(event: Event): void {
   const input = event.target as HTMLInputElement;
   emit('thumbnailScaleChange', Number(input.value));
-}
-
-function rangeActiveStyle(dim: 'width' | 'height') {
-  const min = dim === 'width' ? props.filter.widthMin : props.filter.heightMin;
-  const max = dim === 'width' ? props.filter.widthMax : props.filter.heightMax;
-  const low = dim === 'width' ? props.filter.widthLow : props.filter.heightLow;
-  const high = dim === 'width' ? props.filter.widthHigh : props.filter.heightHigh;
-  const span = Math.max(1, max - min);
-  const left = ((low - min) / span) * 100;
-  const right = ((high - min) / span) * 100;
-  return {
-    left: `${left}%`,
-    width: `${Math.max(0, right - left)}%`,
-  };
 }
 </script>

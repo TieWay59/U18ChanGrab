@@ -175,18 +175,23 @@ export function parseImageMetaFromText(text: string): ParsedImageMeta | null {
   }
   candidates.push(normalized);
 
+  const parseDimensionNumber = (raw: string): number => {
+    const cleaned = String(raw).replace(/[\s,，]/g, '');
+    return Utils.toInt(cleaned, 0);
+  };
+
   for (const raw of candidates) {
     const segment = String(raw).trim();
     const sizeToken = segment.match(/([\d.]+\s*[kmg]?b)\b/i)?.[1] || '';
-    const dimMatch = segment.match(/(\d{2,5})\s*[x×]\s*(\d{2,5})/i);
+    const dimMatch = segment.match(/([\d,，]{2,9})\s*[x×]\s*([\d,，]{2,9})/i);
     const filenameToken =
       segment.match(/([^,()\s]+\.(jpg|jpeg|png|webp|gif|bmp|avif|webm))\b/i)?.[1] || '';
 
     if (!sizeToken && !dimMatch && !filenameToken) continue;
 
     const size = Utils.parseSizeToken(sizeToken);
-    const width = dimMatch ? Utils.toInt(dimMatch[1], 0) : 0;
-    const height = dimMatch ? Utils.toInt(dimMatch[2], 0) : 0;
+    const width = dimMatch ? parseDimensionNumber(dimMatch[1]) : 0;
+    const height = dimMatch ? parseDimensionNumber(dimMatch[2]) : 0;
     const ext = filenameToken ? (filenameToken.split('.').pop() || '').toLowerCase() : '';
 
     return {

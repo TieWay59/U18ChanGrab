@@ -3,6 +3,7 @@ import {
   DOWNLOAD_TIMEOUT_DEFAULT_SECONDS,
   FILTER_DEFAULT_MAX,
   FILTER_DEFAULT_MIN,
+  FILTER_RANGE_MIN_GAP,
   THUMB_INNER_GAP_REM,
   ZIP_LOG_TAG,
 } from '../modules/constants.ts';
@@ -78,6 +79,7 @@ export function useImageDownloaderUi() {
     visibleItems.value.filter((item) => item.thumbReady).length
   );
   const preloadDoneAll = computed(() => images.every((item) => item.thumbReady));
+  const filterInteractive = computed(() => hasRendered.value && preloadDoneAll.value);
 
   const filterSummary = computed(() =>
     `显示 ${visibleItems.value.length} / ${images.length}，已选 ${selectedVisibleCount.value}，宽度 ${filter.widthLow}-${filter.widthHigh}px，高度 ${filter.heightLow}-${filter.heightHigh}px`
@@ -126,28 +128,69 @@ export function useImageDownloaderUi() {
     const heights = rawItems.map((x) => x.height || 0).filter((n) => n > 0);
     return {
       widthMin: FILTER_DEFAULT_MIN,
-      widthMax: Math.max(
-        FILTER_DEFAULT_MAX,
-        widths.length ? Math.max(...widths) : FILTER_DEFAULT_MIN,
-      ),
+      widthMax: widths.length ? Math.max(...widths) : FILTER_DEFAULT_MAX,
       heightMin: FILTER_DEFAULT_MIN,
-      heightMax: Math.max(
-        FILTER_DEFAULT_MAX,
-        heights.length ? Math.max(...heights) : FILTER_DEFAULT_MIN,
-      ),
+      heightMax: heights.length ? Math.max(...heights) : FILTER_DEFAULT_MAX,
     };
   }
 
-  function syncFilterState(rawItems: ImageItem[]): void {
+  function normalizeRangePair(
+    low: number,
+    high: number,
+    min: number,
+    max: number,
+    gap: number,
+  ): { low: number; high: number } {
+    if (max - min < gap) {
+      return { low: min, high: max };
+    }
+
+    const normalizedLow = Utils.clamp(low, min, max - gap);
+    const normalizedHigh = Utils.clamp(high, normalizedLow + gap, max);
+    return { low: normalizedLow, high: normalizedHigh };
+  }
+
+  function syncFilterState(rawItems: ImageItem[], keepSelection = true): void {
     const stats = getDimensionStats(rawItems);
+    const prev = {
+      widthLow: filter.widthLow,
+      widthHigh: filter.widthHigh,
+      heightLow: filter.heightLow,
+      heightHigh: filter.heightHigh,
+    };
+
     filter.widthMin = stats.widthMin;
     filter.widthMax = stats.widthMax;
-    filter.widthLow = stats.widthMin;
-    filter.widthHigh = stats.widthMax;
     filter.heightMin = stats.heightMin;
     filter.heightMax = stats.heightMax;
-    filter.heightLow = stats.heightMin;
-    filter.heightHigh = stats.heightMax;
+
+    if (!keepSelection) {
+      filter.widthLow = stats.widthMin;
+      filter.widthHigh = stats.widthMax;
+      filter.heightLow = stats.heightMin;
+      filter.heightHigh = stats.heightMax;
+      return;
+    }
+
+    const widthPair = normalizeRangePair(
+      prev.widthLow,
+      prev.widthHigh,
+      filter.widthMin,
+      filter.widthMax,
+      FILTER_RANGE_MIN_GAP,
+    );
+    filter.widthLow = widthPair.low;
+    filter.widthHigh = widthPair.high;
+
+    const heightPair = normalizeRangePair(
+      prev.heightLow,
+      prev.heightHigh,
+      filter.heightMin,
+      filter.heightMax,
+      FILTER_RANGE_MIN_GAP,
+    );
+    filter.heightLow = heightPair.low;
+    filter.heightHigh = heightPair.high;
   }
 
   function resolveVisible(item: UiImageItem): boolean {
@@ -247,6 +290,22 @@ export function useImageDownloaderUi() {
       void tryNextThumb(item);
       return;
     }
+
+    let dimensionsUpdated = false;
+    if ((item.width || 0) <= 0 && w > 0) {
+      item.width = w;
+      dimensionsUpdated = true;
+    }
+    if ((item.height || 0) <= 0 && h > 0) {
+      item.height = h;
+      dimensionsUpdated = true;
+    }
+
+    if (!filterInteractive.value && dimensionsUpdated) {
+      syncFilterState(images, false);
+      applyFilters();
+    }
+
     item.thumbReady = true;
     refreshStatusText();
   }
@@ -262,10 +321,27 @@ export function useImageDownloaderUi() {
   ): void {
     const min = filter[`${dim}Min` as const];
     const max = filter[`${dim}Max` as const];
+    const gap = FILTER_RANGE_MIN_GAP;
+
+    if (max - min < gap) {
+      filter[`${dim}Low` as const] = min;
+      filter[`${dim}High` as const] = max;
+      applyFilters();
+      return;
+    }
+
     if (kind === 'low') {
-      filter[`${dim}Low` as const] = Utils.clamp(value, min, filter[`${dim}High` as const]);
+      filter[`${dim}Low` as const] = Utils.clamp(
+        value,
+        min,
+        filter[`${dim}High` as const] - gap,
+      );
     } else {
-      filter[`${dim}High` as const] = Utils.clamp(value, filter[`${dim}Low` as const], max);
+      filter[`${dim}High` as const] = Utils.clamp(
+        value,
+        filter[`${dim}Low` as const] + gap,
+        max,
+      );
     }
     applyFilters();
   }
@@ -287,7 +363,7 @@ export function useImageDownloaderUi() {
   function render(): void {
     warmupLazyThumbnails();
     const raw = ImageCollector.collect();
-    syncFilterState(raw);
+    syncFilterState(raw, false);
     resetData();
 
     raw.forEach((item, index) => {
@@ -449,6 +525,7 @@ export function useImageDownloaderUi() {
     selectedVisibleCount,
     loadedVisibleCount,
     preloadDoneAll,
+    filterInteractive,
     filterSummary,
     progressTiles,
     statusText,

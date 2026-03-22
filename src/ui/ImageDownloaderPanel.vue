@@ -19,6 +19,7 @@
         :filter="filter"
         :thumbnail-scale="thumbnailScale"
         :filter-summary="filterSummary"
+        :filter-interactive="filterInteractive"
         @range-input="onRangeInput"
         @thumbnail-scale-change="onThumbnailScaleChange"
         @select-visible="ui.selectVisibleItems(true)"
@@ -74,6 +75,7 @@ const visibleItems = ui.visibleItems;
 const progressTiles = ui.progressTiles;
 const statusText = ui.statusText;
 const filterSummary = ui.filterSummary;
+const filterInteractive = ui.filterInteractive;
 const thumbnailScale = ui.thumbnailScale;
 const downloadRateLimit = ui.downloadRateLimit;
 const randomDelayMaxSeconds = ui.randomDelayMaxSeconds;

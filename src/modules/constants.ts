@@ -8,6 +8,7 @@ export const DOWNLOAD_MAX_RETRIES_DEFAULT = 10;
 
 export const FILTER_DEFAULT_MIN = 0;
 export const FILTER_DEFAULT_MAX = 3000;
+export const FILTER_RANGE_MIN_GAP = 1;
 
 // 调整这里可改变“图片本体”与“外边框”的距离，单位是 rem。
 export const THUMB_INNER_GAP_REM = 0.5;

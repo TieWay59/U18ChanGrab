@@ -76,11 +76,23 @@ function onItemClick(item: UiImageItem, event: Event): void {
   emit('toggleItem', item, event);
 }
 
+const THUMB_BASE_LONG_EDGE = 220;
+
 function thumbStyle(item: UiImageItem) {
   if (item.width > 0 && item.height > 0) {
-    return { aspectRatio: `${item.width} / ${item.height}` };
+    const scale = THUMB_BASE_LONG_EDGE / Math.max(item.width, item.height);
+    const baseWidth = Math.max(24, Math.round(item.width * scale));
+    const baseHeight = Math.max(24, Math.round(item.height * scale));
+    return {
+      aspectRatio: `${item.width} / ${item.height}`,
+      width: `min(calc(${baseWidth}px * var(--thumb-scale)), 92vw)`,
+      height: `min(calc(${baseHeight}px * var(--thumb-scale)), 72vh)`,
+    };
   }
-  return { aspectRatio: '1 / 1' };
+  return {
+    aspectRatio: '1 / 1',
+    width: 'clamp(120px, calc(220px * var(--thumb-scale)), 92vw)',
+  };
 }
 
 function itemStyle(item: UiImageItem) {
