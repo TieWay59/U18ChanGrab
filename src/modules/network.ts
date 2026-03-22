@@ -12,7 +12,10 @@ interface DownloadTaskOptions {
   timeoutMs?: number;
 }
 
-export function createDownloadTask(url: string, options: DownloadTaskOptions = {}): () => Promise<Blob> {
+export function createDownloadTask(
+  url: string,
+  options: DownloadTaskOptions = {},
+): () => Promise<Blob> {
   const { onProgress, timeoutMs = DOWNLOAD_TIMEOUT_DEFAULT_SECONDS * 1000 } = options;
   return () =>
     new Promise<Blob>((resolve, reject) => {

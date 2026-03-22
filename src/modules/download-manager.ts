@@ -40,8 +40,7 @@ export class DownloadManager {
   async loadThrottleFactory() {
     if (this.throttleFactory) return this.throttleFactory;
 
-    let factory =
-      (typeof globalThis.pThrottle === 'function' && globalThis.pThrottle) || null;
+    let factory = (typeof globalThis.pThrottle === 'function' && globalThis.pThrottle) || null;
 
     if (!factory) {
       try {
@@ -111,7 +110,10 @@ export class DownloadManager {
     const randomDelayMaxSeconds = this.ui.getRandomDelayMaxSeconds();
     const timeoutSeconds = this.ui.getDownloadTimeoutSeconds();
     const timeoutMs = timeoutSeconds * 1000;
-    const throttledDownload = await this.ensureThrottledDownload(limitPerMinute, randomDelayMaxSeconds);
+    const throttledDownload = await this.ensureThrottledDownload(
+      limitPerMinute,
+      randomDelayMaxSeconds,
+    );
     console.info(
       `${ZIP_LOG_TAG} Rate limit enabled: ${limitPerMinute} download starts per minute, random delay=0-${randomDelayMaxSeconds}s, timeout=${timeoutSeconds}s.`,
     );

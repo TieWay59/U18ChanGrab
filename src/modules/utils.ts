@@ -49,8 +49,7 @@ export const Utils = {
     const value = Number.parseFloat(m[1]);
     if (!Number.isFinite(value) || value < 0) return null;
     const unit = (m[2] || 'b').toLowerCase();
-    const base =
-      unit === 'g' ? 1024 ** 3 : unit === 'm' ? 1024 ** 2 : unit === 'k' ? 1024 : 1;
+    const base = unit === 'g' ? 1024 ** 3 : unit === 'm' ? 1024 ** 2 : unit === 'k' ? 1024 : 1;
     const bytes = Math.round(value * base);
     const unitLabel = unit === 'g' ? 'GB' : unit === 'm' ? 'MB' : unit === 'k' ? 'KB' : 'B';
     const normalized = unitLabel === 'B' ? `${bytes} B` : `${value.toFixed(2)} ${unitLabel}`;

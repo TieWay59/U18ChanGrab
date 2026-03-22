@@ -6,6 +6,8 @@ Userscript project based on Vite + TypeScript + vite-plugin-monkey.
 
 - `pnpm dev`: start development mode
 - `pnpm typecheck`: run TypeScript checks for app and node configs
+- `pnpm fmt`: format code with Deno FMT
+- `pnpm fmt:check`: verify formatting without modifying files
 - `pnpm build`: typecheck + build userscript bundle
 - `pnpm preview`: preview build output
 

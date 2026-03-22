@@ -2,16 +2,15 @@ import { unsafeWindow } from './gm';
 import { ZIP_LOG_TAG, ZIP_MIME } from './constants';
 import type { DownloadedFile, ZipEntryProgress, ZipJsApi, ZipOutputTarget } from './types';
 
-const GLOBAL_SCOPE: Record<string, unknown> =
-  typeof globalThis !== 'undefined'
-    ? (globalThis as Record<string, unknown>)
-    : typeof unsafeWindow !== 'undefined'
-      ? (unsafeWindow as unknown as Record<string, unknown>)
-      : typeof window !== 'undefined'
-        ? (window as unknown as Record<string, unknown>)
-        : typeof self !== 'undefined'
-          ? (self as unknown as Record<string, unknown>)
-          : {};
+const GLOBAL_SCOPE: Record<string, unknown> = typeof globalThis !== 'undefined'
+  ? (globalThis as Record<string, unknown>)
+  : typeof unsafeWindow !== 'undefined'
+  ? (unsafeWindow as unknown as Record<string, unknown>)
+  : typeof window !== 'undefined'
+  ? (window as unknown as Record<string, unknown>)
+  : typeof self !== 'undefined'
+  ? (self as unknown as Record<string, unknown>)
+  : {};
 
 let LOCAL_ZIP_API: ZipJsApi | null = null;
 let zipLoadPromise: Promise<ZipJsApi | null> | null = null;
@@ -46,8 +45,7 @@ async function ensureZipJsLoaded(): Promise<ZipJsApi | null> {
     zipLoadPromise = (async () => {
       try {
         const mod = await import('@zip.js/zip.js');
-        const fromModule =
-          resolveZipApi(mod) ||
+        const fromModule = resolveZipApi(mod) ||
           resolveZipApi((mod as Record<string, unknown>).default) ||
           resolveZipApi((mod as Record<string, unknown>).zip);
         if (fromModule) {
@@ -85,11 +83,16 @@ function patchZipJsRuntimeCompat(): () => void {
   const originalArrayEntries = Array.prototype.entries;
   const originalObjectFromEntries = Object.fromEntries;
 
-  const safeArrayFrom = (source: unknown, mapFn?: (v: unknown, i: number) => unknown, thisArg?: unknown) => {
+  const safeArrayFrom = (
+    source: unknown,
+    mapFn?: (v: unknown, i: number) => unknown,
+    thisArg?: unknown,
+  ) => {
     if (source == null) return [];
     const out: unknown[] = [];
-    const mapper =
-      typeof mapFn === 'function' ? (v: unknown, i: number) => mapFn.call(thisArg, v, i) : (v: unknown) => v;
+    const mapper = typeof mapFn === 'function'
+      ? (v: unknown, i: number) => mapFn.call(thisArg, v, i)
+      : (v: unknown) => v;
 
     const iterable = source as { [Symbol.iterator]?: () => IterableIterator<unknown> };
     const iter = iterable[Symbol.iterator];
@@ -140,8 +143,7 @@ function patchZipJsRuntimeCompat(): () => void {
 
   try {
     const iterator = [1, 2].entries();
-    const validIterator =
-      iterator &&
+    const validIterator = iterator &&
       typeof iterator.next === 'function' &&
       iterator[Symbol.iterator] &&
       iterator[Symbol.iterator]() === iterator;
@@ -283,7 +285,9 @@ export async function prepareZipOutputTarget(zipName: string): Promise<ZipOutput
       return null;
     }
     console.warn(
-      `${ZIP_LOG_TAG} Unable to use native streaming output (${e?.message || 'unknown'}). Fallback to Blob download.`,
+      `${ZIP_LOG_TAG} Unable to use native streaming output (${
+        e?.message || 'unknown'
+      }). Fallback to Blob download.`,
     );
     return { mode: 'blob', zipName };
   }
@@ -310,7 +314,9 @@ export async function generateZipAndDownload(
     });
     const addTime = performance.now() - addStart;
     console.info(
-      `${ZIP_LOG_TAG}     Files added in ${addTime.toFixed(0)}ms, total size: ${(totalSize / 1024 / 1024).toFixed(2)} MB`,
+      `${ZIP_LOG_TAG}     Files added in ${addTime.toFixed(0)}ms, total size: ${
+        (totalSize / 1024 / 1024).toFixed(2)
+      } MB`,
     );
 
     console.info(`${ZIP_LOG_TAG} [3/4] Generating ZIP output...`);
@@ -320,7 +326,9 @@ export async function generateZipAndDownload(
     try {
       const onEntry = (entry: ZipEntryProgress) => {
         console.info(
-          `${ZIP_LOG_TAG} [3/4] Added ${entry.index + 1}/${entry.total}: ${entry.name} (${(entry.bytes / 1024 / 1024).toFixed(2)} MB)`,
+          `${ZIP_LOG_TAG} [3/4] Added ${entry.index + 1}/${entry.total}: ${entry.name} (${
+            (entry.bytes / 1024 / 1024).toFixed(2)
+          } MB)`,
         );
       };
 
@@ -338,7 +346,9 @@ export async function generateZipAndDownload(
     const genTime = performance.now() - genStart;
     if (zipBlob) {
       console.info(
-        `${ZIP_LOG_TAG}     ZIP generated in ${(genTime / 1000).toFixed(3)}s, size: ${(zipBlob.size / 1024 / 1024).toFixed(2)} MB`,
+        `${ZIP_LOG_TAG}     ZIP generated in ${(genTime / 1000).toFixed(3)}s, size: ${
+          (zipBlob.size / 1024 / 1024).toFixed(2)
+        } MB`,
       );
     } else {
       console.info(`${ZIP_LOG_TAG}     ZIP streamed to disk in ${(genTime / 1000).toFixed(3)}s`);
@@ -352,7 +362,9 @@ export async function generateZipAndDownload(
     }
 
     const totalTime = performance.now() - startTime;
-    console.info(`${ZIP_LOG_TAG} ✓ Complete! Total: ${(totalTime / 1000).toFixed(3)}s Files: ${files.length}`);
+    console.info(
+      `${ZIP_LOG_TAG} ✓ Complete! Total: ${(totalTime / 1000).toFixed(3)}s Files: ${files.length}`,
+    );
     return true;
   } catch (err) {
     const e = err as Error;

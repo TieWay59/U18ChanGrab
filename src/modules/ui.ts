@@ -1,5 +1,11 @@
 // @ts-nocheck
-import { DOWNLOAD_TIMEOUT_DEFAULT_SECONDS, FILTER_DEFAULT_MAX, FILTER_DEFAULT_MIN, THUMB_INNER_GAP_REM, ZIP_LOG_TAG } from './constants';
+import {
+  DOWNLOAD_TIMEOUT_DEFAULT_SECONDS,
+  FILTER_DEFAULT_MAX,
+  FILTER_DEFAULT_MIN,
+  THUMB_INNER_GAP_REM,
+  ZIP_LOG_TAG,
+} from './constants';
 import { ImageCollector, warmupLazyThumbnails } from './image';
 import { fetchImageBlob } from './network';
 import { GM_addStyle } from './gm';
@@ -250,7 +256,9 @@ export class ImageDownloaderUI {
         const w = img.naturalWidth || 0;
         const h = img.naturalHeight || 0;
         if (w < 2 || h < 2) {
-          console.warn(`${ZIP_LOG_TAG} Placeholder image detected (${w}x${h}), triggering fallback.`);
+          console.warn(
+            `${ZIP_LOG_TAG} Placeholder image detected (${w}x${h}), triggering fallback.`,
+          );
           triggerNextFallback();
           return;
         }
@@ -432,7 +440,9 @@ export class ImageDownloaderUI {
 
   getVisibleItems() {
     if (!this.shell) return [];
-    return [...this.shell.querySelectorAll('.img-item')].filter((item) => item.style.display !== 'none');
+    return [...this.shell.querySelectorAll('.img-item')].filter((item) =>
+      item.style.display !== 'none'
+    );
   }
 
   getAllItems() {
@@ -575,16 +585,23 @@ export class ImageDownloaderUI {
       const checkbox = item.querySelector('input[type="checkbox"]');
       return !!checkbox?.checked;
     }).length;
-    summary.textContent = `显示 ${visible} / ${total}，已选 ${selectedVisible}，宽度 ${this.filter.widthLow}-${this.filter.widthHigh}px，高度 ${this.filter.heightLow}-${this.filter.heightHigh}px`;
+    summary.textContent =
+      `显示 ${visible} / ${total}，已选 ${selectedVisible}，宽度 ${this.filter.widthLow}-${this.filter.widthHigh}px，高度 ${this.filter.heightLow}-${this.filter.heightHigh}px`;
   }
 
   getDimensionStats(images) {
     const widths = images.map((x) => x.width || 0).filter((n) => n > 0);
     const heights = images.map((x) => x.height || 0).filter((n) => n > 0);
     const widthMin = FILTER_DEFAULT_MIN;
-    const widthMax = Math.max(FILTER_DEFAULT_MAX, widths.length ? Math.max(...widths) : FILTER_DEFAULT_MIN);
+    const widthMax = Math.max(
+      FILTER_DEFAULT_MAX,
+      widths.length ? Math.max(...widths) : FILTER_DEFAULT_MIN,
+    );
     const heightMin = FILTER_DEFAULT_MIN;
-    const heightMax = Math.max(FILTER_DEFAULT_MAX, heights.length ? Math.max(...heights) : FILTER_DEFAULT_MIN);
+    const heightMax = Math.max(
+      FILTER_DEFAULT_MAX,
+      heights.length ? Math.max(...heights) : FILTER_DEFAULT_MIN,
+    );
     return { widthMin, widthMax, heightMin, heightMax };
   }
 
@@ -832,7 +849,9 @@ export class ImageDownloaderUI {
     renderTiles(this.progressGrid);
     renderTiles(this.trayGrid);
 
-    const preloadText = preloadReady ? `已加载 ${loadedVisible}/${totalVisible}` : `预加载中 ${loadedVisible}/${totalVisible}`;
+    const preloadText = preloadReady
+      ? `已加载 ${loadedVisible}/${totalVisible}`
+      : `预加载中 ${loadedVisible}/${totalVisible}`;
     const defaultText = `${preloadText} | 已选择 ${selectedVisibleCount}`;
     this.syncStatusText(this.downloadStatusText || defaultText);
     if (this.downloadBtn) {
@@ -860,7 +879,8 @@ export class ImageDownloaderUI {
 
     item.dataset.progress = String(ratio);
     fill.style.transform = `scaleY(${ratio})`;
-    fill.style.background = 'linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15))';
+    fill.style.background =
+      'linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15))';
     if (label) label.textContent = `${Math.round(ratio * 100)}%`;
     this.refreshProgressTiles();
   }
@@ -879,7 +899,8 @@ export class ImageDownloaderUI {
     const label = item.querySelector('.img-progress-text');
     const status = item.querySelector('.img-status');
     fill.style.transform = 'scaleY(1)';
-    fill.style.background = 'linear-gradient(to top, rgba(144,210,160,0.72), rgba(144,210,160,0.26))';
+    fill.style.background =
+      'linear-gradient(to top, rgba(144,210,160,0.72), rgba(144,210,160,0.26))';
     if (label) label.textContent = '100%';
     if (status) status.textContent = '下载成功';
     this.refreshProgressTiles();
@@ -891,7 +912,8 @@ export class ImageDownloaderUI {
     const fill = item.querySelector('.img-progress-fill');
     const label = item.querySelector('.img-progress-text');
     fill.style.transform = 'scaleY(1)';
-    fill.style.background = 'linear-gradient(to top, rgba(233,166,166,0.72), rgba(233,166,166,0.24))';
+    fill.style.background =
+      'linear-gradient(to top, rgba(233,166,166,0.72), rgba(233,166,166,0.24))';
     if (label) label.textContent = isFinal ? '失败' : '重试中';
     const status = item.querySelector('.img-status');
     if (status) {
@@ -908,7 +930,8 @@ export class ImageDownloaderUI {
     const label = item.querySelector('.img-progress-text');
     const status = item.querySelector('.img-status');
     fill.style.transform = 'scaleY(0)';
-    fill.style.background = 'linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15))';
+    fill.style.background =
+      'linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15))';
     if (label) label.textContent = '0%';
     if (status) status.textContent = '等待下载';
     this.refreshProgressTiles();

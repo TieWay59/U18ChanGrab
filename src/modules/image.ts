@@ -68,8 +68,7 @@ export function warmupLazyThumbnails(): void {
   lazyImages.forEach((img) => {
     const src = img.getAttribute('src') || '';
     const dataOriginal = img.getAttribute('data-original') || '';
-    const looksEmpty =
-      !src ||
+    const looksEmpty = !src ||
       src === 'about:blank' ||
       /^data:image\/gif/i.test(src) ||
       /spacer|blank|placeholder|loading/i.test(src);
@@ -103,8 +102,7 @@ export const ImageCollector = {
           height: meta?.height || 0,
           fileSizeText: meta?.fileSizeText || '',
           fileSizeBytes: meta?.fileSizeBytes || 0,
-          format:
-            meta?.ext ||
+          format: meta?.ext ||
             Utils.getImageExtFromUrl(original) ||
             Utils.getImageExtFromUrl(thumb || '') ||
             'unknown',

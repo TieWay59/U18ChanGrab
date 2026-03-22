@@ -4,8 +4,11 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "vue-tsc -b && vite build",
+    "typecheck": "vue-tsc -b",
+    "fmt": "deno fmt src docs README.md package.json tsconfig.json tsconfig.app.json tsconfig.node.json vite.config.ts",
+    "fmt:check": "deno fmt --check src docs README.md package.json tsconfig.json tsconfig.app.json tsconfig.node.json vite.config.ts",
+    "build": "pnpm fmt && pnpm typecheck && vite build",
+    "dev": "pnpm fmt && pnpm typecheck && vite dev",
     "preview": "vite preview"
   },
   "dependencies": {
