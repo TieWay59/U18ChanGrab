@@ -513,7 +513,11 @@
           await tasks[cur]();
         } finally {
           finished++;
-          onProgress?.(finished, total);
+          try {
+            onProgress?.(finished, total);
+          } catch (err) {
+            console.warn(`${ZIP_LOG_TAG} Progress callback failed:`, err);
+          }
         }
       }
     });
@@ -587,11 +591,20 @@
   const UI = {
     panel: null,
     shell: null,
+    tray: null,
+    trayToggle: null,
+    trayStatus: null,
+    trayGrid: null,
     listContainer: null,
     footer: null,
+    downloadBtn: null,
+    retryBtn: null,
+    progressStatus: null,
+    progressGrid: null,
     filter: null,
     metaProbeStarted: false,
     thumbnailScale: 100,
+    hasRendered: false,
     init() {
       GM_addStyle(`
         #img-panel{position:fixed;inset:0;z-index:999999;display:none;background:rgba(18, 24, 22, 0.16);}
@@ -621,10 +634,23 @@
         .filter-summary{font-size:12px;color:#496153;}
         #img-list-container{flex:1;overflow:auto;background:#fff;}
         #img-flow{display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px;padding:12px;}
-        #img-footer{height:62px;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 12px;border-top:1px solid #d9e6dc;background:#f8fbf9;}
+        #img-footer{min-height:62px;height:auto;display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:8px 12px;border-top:1px solid #d9e6dc;background:#f8fbf9;}
         #img-footer-left{display:flex;align-items:center;gap:8px;}
-        #img-footer-progress{width:280px;height:14px;border:1px solid #c7d6cc;background:#fff;border-radius:4px;overflow:hidden;}
-        #img-footer-progress-bar{height:100%;width:0%;background:#4caf50;}
+        #img-preload-status{font-size:12px;color:#466050;min-width:180px;}
+        .img-progress-grid{display:grid;grid-template-columns:repeat(auto-fill, 10px);grid-auto-rows:10px;gap:2px;max-width:280px;overflow:visible;padding:2px;border:1px solid #c7d6cc;background:#fff;border-radius:4px;}
+        .img-progress-tile{width:10px;height:10px;border-radius:2px;background:#d0d0d0;}
+        .img-progress-tile[data-state="loading"]{background:#ffffff;border:1px solid #dcdcdc;box-sizing:border-box;}
+        .img-progress-tile[data-state="unselected"]{background:#ffffff;border:1px solid #e3e3e3;box-sizing:border-box;}
+        .img-progress-tile[data-state="pending"]{background:#b9b9b9;}
+        .img-progress-tile[data-state="success"]{background:#5fb26d;}
+        .img-progress-tile[data-state="failed"]{background:#dd6464;}
+        #img-tray{position:fixed;right:20px;bottom:20px;z-index:1000001;display:flex;flex-direction:column;gap:6px;padding:8px;background:rgba(255,255,255,0.96);border:1px solid #c7d6cc;border-radius:10px;box-shadow:0 10px 24px rgba(0,0,0,0.18);min-width:150px;}
+        #img-tray-toggle{border:1px solid #c4d4c8;background:#fff;border-radius:8px;padding:6px 10px;cursor:pointer;}
+        #img-tray-status{font-size:11px;color:#466050;line-height:1.2;display:none;}
+        #img-tray-grid{display:none;grid-template-columns:repeat(auto-fill, 8px);grid-auto-rows:8px;gap:1px;max-width:120px;overflow:visible;padding:2px;border:1px solid #c7d6cc;background:#fff;border-radius:4px;}
+        #img-tray-grid .img-progress-tile{width:8px;height:8px;border-radius:1px;}
+        #img-tray.with-data #img-tray-status,#img-tray.with-data #img-tray-grid{display:grid;}
+        #img-tray.with-data #img-tray-status{display:block;}
         .img-item{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:flex-start;border:1px solid #ddd;background:#fff;padding:${THUMB_INNER_GAP_REM}rem;cursor:pointer;overflow:hidden;transition:opacity .2s ease,border-color .2s ease,background .2s ease;border-radius:10px;}
         .img-item input{display:none;}
         .img-item[data-selected="false"]{opacity:0.6;}
@@ -649,41 +675,58 @@
         if (e.target === this.panel) this.close();
       });
       document.body.appendChild(this.panel);
-      this.createEntryButton();
+      this.createTray();
     },
-    createEntryButton() {
+    createTray() {
+      const tray = document.createElement("div");
+      tray.id = "img-tray";
+
       const btn = document.createElement("button");
+      btn.id = "img-tray-toggle";
       btn.textContent = "原图下载";
-      Object.assign(btn.style, {
-        position: "fixed",
-        right: "20px",
-        bottom: "20px",
-        zIndex: 999999,
-      });
       btn.onclick = () => this.toggle();
-      document.body.appendChild(btn);
+
+      const status = document.createElement("div");
+      status.id = "img-tray-status";
+      status.textContent = "等待打开";
+
+      const grid = document.createElement("div");
+      grid.id = "img-tray-grid";
+      grid.className = "img-progress-grid";
+
+      tray.append(btn, status, grid);
+      this.tray = tray;
+      this.trayToggle = btn;
+      this.trayStatus = status;
+      this.trayGrid = grid;
+      document.body.appendChild(tray);
     },
     toggle() {
       if (this.panel.style.display === "block") {
         this.close();
         return;
       }
-      this.render();
+      if (!this.hasRendered) this.render();
       this.panel.style.display = "block";
+      if (this.tray) this.tray.style.display = "none";
     },
     close() {
       this.panel.style.display = "none";
+      this.refreshProgressTiles();
+      if (this.tray) this.tray.style.display = "flex";
     },
     render() {
       this.shell.innerHTML = "";
       this.listContainer = null;
       this.footer = null;
+      this.progressStatus = null;
+      this.progressGrid = null;
 
       warmupLazyThumbnails();
 
       const closeBtn = document.createElement("button");
       closeBtn.id = "img-shell-close";
-      closeBtn.textContent = "关闭";
+      closeBtn.textContent = "收缩";
       closeBtn.onclick = () => this.close();
       this.shell.appendChild(closeBtn);
 
@@ -702,6 +745,7 @@
         el.className = "img-item";
         el.dataset.status = "pending";
         el.dataset.selected = "true";
+        el.dataset.thumbReady = "false";
         el.dataset.progress = "0";
         el.dataset.indeterminateStep = "0";
         el.dataset.original = item.original;
@@ -725,7 +769,15 @@
         );
         let thumbIndex = 0;
         let objectUrl = "";
+        let preloadSettled = false;
         img.src = thumbCandidates[thumbIndex];
+
+        const markThumbReady = () => {
+          if (preloadSettled) return;
+          preloadSettled = true;
+          el.dataset.thumbReady = "true";
+          this.refreshProgressTiles();
+        };
 
         const triggerNextFallback = async () => {
           thumbIndex += 1;
@@ -753,6 +805,7 @@
             );
           } catch {
             // keep broken image icon if all fallbacks fail
+            markThumbReady();
           }
         };
 
@@ -765,7 +818,9 @@
               `${ZIP_LOG_TAG} Placeholder image detected (${w}x${h}), triggering fallback.`,
             );
             triggerNextFallback();
+            return;
           }
+          markThumbReady();
         };
 
         img.onerror = triggerNextFallback;
@@ -795,7 +850,10 @@
         flow.appendChild(el);
       });
 
+      this.hasRendered = true;
+
       this.applyFilters();
+      this.refreshProgressTiles();
       if (images.length > 0) {
         void this.probeOriginalMeta();
       }
@@ -1056,6 +1114,7 @@
           }
         }
       }
+      this.refreshProgressTiles();
     },
     refreshFilterSummary() {
       if (!this.filter) return;
@@ -1235,17 +1294,23 @@
       if (!this.footer) return;
       const left = document.createElement("div");
       left.id = "img-footer-left";
-      const wrap = document.createElement("div");
-      wrap.id = "img-footer-progress";
-      const bar = document.createElement("div");
-      bar.id = "img-footer-progress-bar";
-      wrap.appendChild(bar);
-      left.appendChild(wrap);
+      const status = document.createElement("div");
+      status.id = "img-preload-status";
+      status.textContent = "预加载中...";
+      const grid = document.createElement("div");
+      grid.id = "img-footer-progress-grid";
+      grid.className = "img-progress-grid";
+      left.append(status, grid);
       this.footer.appendChild(left);
+      this.progressStatus = status;
+      this.progressGrid = grid;
+      this.refreshProgressTiles();
     },
     updateProgress(finished, total) {
-      const bar = document.getElementById("img-footer-progress-bar");
-      if (bar) bar.style.width = `${Math.round((finished / total) * 100)}%`;
+      UI.refreshProgressTiles();
+      if (UI.progressStatus) {
+        UI.progressStatus.textContent = `下载中 ${finished}/${total}`;
+      }
     },
     addButtons() {
       if (!this.footer) return;
@@ -1255,10 +1320,13 @@
         DownloadManager,
       );
       this.footer.appendChild(downloadBtn);
+      this.downloadBtn = downloadBtn;
       const retryBtn = document.createElement("button");
       retryBtn.textContent = "重新下载失败项";
       retryBtn.onclick = DownloadManager.retryFailed.bind(DownloadManager);
       this.footer.appendChild(retryBtn);
+      this.retryBtn = retryBtn;
+      this.refreshProgressTiles();
     },
     bindRetry() {
       this.panel.onclick = async (e) => {
@@ -1316,6 +1384,67 @@
     },
     setItemSelected(item, selected) {
       item.dataset.selected = selected ? "true" : "false";
+      this.refreshProgressTiles();
+    },
+    getTileState(item) {
+      const checkbox = item.querySelector('input[type="checkbox"]');
+      if (!checkbox?.checked) return "unselected";
+      if (item.dataset.thumbReady !== "true") return "loading";
+      if (item.dataset.status === "success") return "success";
+      if (item.dataset.status === "failed") return "failed";
+      return "pending";
+    },
+    refreshProgressTiles() {
+      if (!this.shell) return;
+      const allItems = [...this.shell.querySelectorAll(".img-item")];
+      const visibleItems = allItems.filter((item) => item.style.display !== "none");
+      const selectedVisibleItems = visibleItems.filter((item) => {
+        const checkbox = item.querySelector('input[type="checkbox"]');
+        return !!checkbox?.checked;
+      });
+      const totalVisible = visibleItems.length;
+      const loadedVisible = visibleItems.filter((item) => item.dataset.thumbReady === "true").length;
+      const selectedVisibleCount = selectedVisibleItems.length;
+
+      const totalAll = allItems.length;
+      const preloadDoneAll = allItems.filter((item) => item.dataset.thumbReady === "true").length;
+      const preloadReady = totalAll === 0 || preloadDoneAll === totalAll;
+
+      const renderTiles = (container) => {
+        if (!container) return;
+        container.innerHTML = "";
+        visibleItems.forEach((item) => {
+          const tile = document.createElement("div");
+          tile.className = "img-progress-tile";
+          tile.dataset.state = this.getTileState(item);
+          container.appendChild(tile);
+        });
+      };
+
+      renderTiles(this.progressGrid);
+      renderTiles(this.trayGrid);
+
+      const preloadText = preloadReady
+        ? `已加载 ${loadedVisible}/${totalVisible}`
+        : `预加载中 ${loadedVisible}/${totalVisible}`;
+      if (this.progressStatus) {
+        this.progressStatus.textContent = `${preloadText} | 已选择 ${selectedVisibleCount}`;
+      }
+      if (this.trayStatus) {
+        this.trayStatus.textContent = `${preloadText} | 已选择 ${selectedVisibleCount}`;
+      }
+      if (this.downloadBtn) {
+        this.downloadBtn.disabled = !preloadReady;
+        this.downloadBtn.title = preloadReady
+          ? ""
+          : "请等待所有图片预加载完成后再开始下载";
+      }
+      if (this.retryBtn) {
+        this.retryBtn.disabled = !preloadReady;
+      }
+      if (this.tray) {
+        this.tray.classList.toggle("with-data", this.hasRendered);
+      }
     },
     updateItemProgress(item, loaded, total, lengthComputable) {
       const fill = item.querySelector(".img-progress-fill");
@@ -1336,11 +1465,13 @@
       fill.style.background =
         "linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15))";
       if (label) label.textContent = `${Math.round(ratio * 100)}%`;
+      this.refreshProgressTiles();
     },
     markItemDownloading(item) {
       item.dataset.status = "downloading";
       const status = item.querySelector(".img-status");
       if (status) status.textContent = "下载中...";
+      this.refreshProgressTiles();
     },
     markItemSuccess(item) {
       item.dataset.status = "success";
@@ -1353,6 +1484,7 @@
         "linear-gradient(to top, rgba(144,210,160,0.72), rgba(144,210,160,0.26))";
       if (label) label.textContent = "100%";
       if (status) status.textContent = "下载失败，点击重试";
+      this.refreshProgressTiles();
     },
     markItemFailed(item) {
       item.dataset.status = "failed";
@@ -1363,6 +1495,7 @@
       fill.style.background =
         "linear-gradient(to top, rgba(233,166,166,0.72), rgba(233,166,166,0.24))";
       if (label) label.textContent = "失败";
+      this.refreshProgressTiles();
     },
     resetItemForDownload(item) {
       item.dataset.progress = "0";
@@ -1376,6 +1509,7 @@
         "linear-gradient(to top, rgba(154,222,169,0.55), rgba(154,222,169,0.15))";
       if (label) label.textContent = "0%";
       if (status) status.textContent = "下载失败，点击重试";
+      this.refreshProgressTiles();
     },
   };
 
@@ -1565,6 +1699,13 @@
         return;
       }
 
+      const allItems = [...UI.shell.querySelectorAll(".img-item")];
+      const preloadDone = allItems.filter((item) => item.dataset.thumbReady === "true").length;
+      if (allItems.length > 0 && preloadDone < allItems.length) {
+        alert(`图片仍在预加载中（${preloadDone}/${allItems.length}），请稍后再开始下载`);
+        return;
+      }
+
       const items = this.getSelectedItems();
 
       if (items.length === 0) {
@@ -1627,6 +1768,12 @@
       alert(`下载完成：成功 ${success}，失败 ${failed}`);
     },
     async retryFailed() {
+      const allItems = [...UI.shell.querySelectorAll(".img-item")];
+      const preloadDone = allItems.filter((item) => item.dataset.thumbReady === "true").length;
+      if (allItems.length > 0 && preloadDone < allItems.length) {
+        alert(`图片仍在预加载中（${preloadDone}/${allItems.length}），请稍后再重试`);
+        return;
+      }
       const failedItems = [
         ...UI.panel.querySelectorAll('.img-item[data-status="failed"]'),
       ].filter((item) => item.querySelector("input").checked);
