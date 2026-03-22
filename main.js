@@ -9,7 +9,8 @@
 // @grant        GM_addStyle
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getResourceText
-// @connect      *
+// @connect      u18chan.com
+// @connect      *.u18chan.com
 
 // ==/UserScript==
 
@@ -22,6 +23,7 @@
   const P_THROTTLE_MODULE_URL =
     "https://cdn.jsdelivr.net/npm/p-throttle@8.1.0/index.js";
   const DOWNLOAD_TIMEOUT_DEFAULT_SECONDS = 60;
+  const DOWNLOAD_MAX_RETRIES_DEFAULT = 10;
   const FILTER_DEFAULT_MIN = 0;
   const FILTER_DEFAULT_MAX = 3000;
   // 调整这里可改变“图片本体”与“外边框”的距离，单位是百分比。
@@ -371,7 +373,6 @@
   const ImageStrategy = {
     extractThumb(img) {
       const candidates = [
-        img.dataset?.original,
         img.getAttribute("data-original"),
         img.currentSrc,
         img.getAttribute("src"),
@@ -1459,10 +1460,10 @@
       fill.style.background =
         "linear-gradient(to top, rgba(144,210,160,0.72), rgba(144,210,160,0.26))";
       if (label) label.textContent = "100%";
-      if (status) status.textContent = "下载失败，队列重试中";
+      if (status) status.textContent = "下载成功";
       this.refreshProgressTiles();
     },
-    markItemFailed(item) {
+    markItemFailed(item, isFinal = false) {
       item.dataset.status = "failed";
       item.dataset.progress = "1";
       const fill = item.querySelector(".img-progress-fill");
@@ -1470,9 +1471,13 @@
       fill.style.transform = "scaleY(1)";
       fill.style.background =
         "linear-gradient(to top, rgba(233,166,166,0.72), rgba(233,166,166,0.24))";
-      if (label) label.textContent = "重试中";
+      if (label) label.textContent = isFinal ? "失败" : "重试中";
       const status = item.querySelector(".img-status");
-      if (status) status.textContent = "下载失败，队列重试中";
+      if (status) {
+        status.textContent = isFinal
+          ? "下载失败，已达最大重试次数"
+          : "下载失败，队列重试中";
+      }
       this.refreshProgressTiles();
     },
     resetItemForDownload(item) {
@@ -1492,11 +1497,11 @@
   };
 
   const DownloadManager = {
-    currentFiles: new WeakMap(),
     throttleFactory: null,
     throttledDownload: null,
     throttledDownloadLimit: 0,
     throttledRandomDelayMaxSeconds: -1,
+    maxRetryCount: DOWNLOAD_MAX_RETRIES_DEFAULT,
     async loadThrottleFactoryFromResource() {
       if (typeof GM_getResourceText !== "function") return null;
       const esmCode = GM_getResourceText(P_THROTTLE_RESOURCE_KEY);
@@ -1586,6 +1591,7 @@
         `${ZIP_LOG_TAG} Rate limit enabled: ${limitPerMinute} download starts per minute, random delay=0-${randomDelayMaxSeconds}s, timeout=${timeoutSeconds}s.`,
       );
 
+      let completed = 0;
       let success = 0;
       const total = items.length;
       const downloadedFiles = [];
@@ -1607,7 +1613,7 @@
       });
 
       const workers = new Array(workerCount).fill(0).map(async () => {
-        while (success < total) {
+        while (completed < total) {
           const job = queue.shift();
           if (!job) {
             await new Promise((resolve) => setTimeout(resolve, 120));
@@ -1627,19 +1633,24 @@
             );
             if (job.done) continue;
             job.done = true;
-            this.currentFiles.set(job.item, file);
             downloadedFiles.push(file);
             UI.markItemSuccess(job.item);
+            completed++;
             success++;
           } catch {
             if (!job.done) {
-              this.currentFiles.delete(job.item);
-              UI.markItemFailed(job.item);
-              queue.push(job);
+              if (job.attempts >= this.maxRetryCount) {
+                job.done = true;
+                completed++;
+                UI.markItemFailed(job.item, true);
+              } else {
+                UI.markItemFailed(job.item, false);
+                queue.push(job);
+              }
             }
           } finally {
             inFlight = Math.max(0, inFlight - 1);
-            UI.updateProgress(success, total, {
+            UI.updateProgress(completed, total, {
               queueSize: queue.length + inFlight,
               rateLimit: limitPerMinute,
             });
@@ -1649,7 +1660,12 @@
 
       try {
         await Promise.all(workers);
-        return { success, failed: 0, downloadedFiles, totalAttempts };
+        return {
+          success,
+          failed: total - success,
+          downloadedFiles,
+          totalAttempts,
+        };
       } finally {
         UI.clearDownloadStatusText();
       }
