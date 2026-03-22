@@ -14,11 +14,8 @@
 // ==/UserScript==
 
 /* eslint-env browser, es2021 */
-/* global unsafeWindow, GM_addStyle, GM_xmlhttpRequest, GM_getResourceText */
 
-(function () {
-  "use strict";
-
+(() => {
   const ZIP_LOG_TAG = "[IODP-ZIP]";
   const ZIP_MIME = "application/zip";
   const P_THROTTLE_RESOURCE_KEY = "P_THROTTLE_ESM";
@@ -131,9 +128,10 @@
     const normalized = String(text).replace(/\s+/g, " ");
     const candidates = [];
     const bracketRegex = /\(([^()]{5,220})\)/g;
-    let m = null;
-    while ((m = bracketRegex.exec(normalized))) {
-      candidates.push(m[1]);
+    let match = bracketRegex.exec(normalized);
+    while (match) {
+      candidates.push(match[1]);
+      match = bracketRegex.exec(normalized);
     }
     candidates.push(normalized);
 
@@ -230,11 +228,13 @@
         iterator[Symbol.iterator] &&
         iterator[Symbol.iterator]() === iterator;
       if (!validIterator) {
-        Array.prototype.entries = safeEntries;
+        const arrayProtoAny = /** @type {any} */ (Array.prototype);
+        arrayProtoAny.entries = safeEntries;
         patchedArrayEntries = true;
       }
     } catch {
-      Array.prototype.entries = safeEntries;
+      const arrayProtoAny = /** @type {any} */ (Array.prototype);
+      arrayProtoAny.entries = safeEntries;
       patchedArrayEntries = true;
     }
 
@@ -1131,7 +1131,7 @@
         // 过滤掉时仅取消选中；恢复显示后保持当前状态，不强制改回选中
         if (!passed) {
           const checkbox = item.querySelector('input[type="checkbox"]');
-          if (checkbox && checkbox.checked) {
+          if (checkbox?.checked) {
             checkbox.checked = false;
             this.setItemSelected(item, false);
           }
@@ -1850,7 +1850,9 @@
       const downloadedFiles = [];
       let totalAttempts = 0;
 
-      items.forEach((item) => UI.resetItemForDownload(item));
+      items.forEach((item) => {
+        UI.resetItemForDownload(item);
+      });
 
       try {
         const result = await this.runRateLimitedBatch(items, "image");
@@ -1880,7 +1882,7 @@
     },
     ext(url) {
       const m = url.match(/\.(jpg|jpeg|png|webp|gif|bmp|avif|webm)(\?|$)/i);
-      return m ? "." + m[1] : ".jpg";
+      return m ? `.${m[1]}` : ".jpg";
     },
   };
 
