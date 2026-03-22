@@ -97,18 +97,6 @@
         return "";
       }
     },
-    mimeToExt(mime) {
-      if (!mime) return "";
-      const map = {
-        "image/jpeg": "jpg",
-        "image/png": "png",
-        "image/webp": "webp",
-        "image/gif": "gif",
-        "image/bmp": "bmp",
-        "image/avif": "avif",
-      };
-      return map[mime.toLowerCase()] || "";
-    },
     parseSizeToken(token) {
       if (!token) return null;
       const m = String(token).trim().match(/([\d.]+)\s*([kmg])?b/i);
@@ -1189,17 +1177,6 @@
       if (fileSizeBytes > 0) return Utils.formatMB(fileSizeBytes);
       return "大小未知";
     },
-    updateItemMeta(item, width, height) {
-      item.dataset.width = String(width);
-      item.dataset.height = String(height);
-      const meta = item.querySelector(".img-meta");
-      if (meta) meta.textContent = this.formatSizeText(width, height);
-      this.updateThumbAspect(item, width, height);
-    },
-    updateItemFormat(item, ext) {
-      const format = item.querySelector(".img-format");
-      if (format) format.textContent = (ext || "unknown").toUpperCase();
-    },
     updateThumbAspect(item, width, height) {
       const thumb = item.querySelector(".img-thumb");
       if (!thumb) return;
@@ -1208,106 +1185,6 @@
       } else {
         thumb.style.aspectRatio = "1 / 1";
       }
-    },
-    updateFilterBoundsFromItems(options = {}) {
-      if (!this.filter) return;
-      const { forceHighToMax = false } = options;
-      const items = [...this.shell.querySelectorAll(".img-item")];
-      const widths = items.map((x) => Utils.toInt(x.dataset.width, 0)).filter((
-        n,
-      ) => n > 0);
-      const heights = items.map((x) => Utils.toInt(x.dataset.height, 0)).filter(
-        (n) => n > 0,
-      );
-
-      const prevWidthMax = this.filter.widthMax;
-      const prevHeightMax = this.filter.heightMax;
-
-      const next = {
-        widthMin: FILTER_DEFAULT_MIN,
-        widthMax: Math.max(
-          FILTER_DEFAULT_MAX,
-          widths.length ? Math.max(...widths) : FILTER_DEFAULT_MIN,
-        ),
-        heightMin: FILTER_DEFAULT_MIN,
-        heightMax: Math.max(
-          FILTER_DEFAULT_MAX,
-          heights.length ? Math.max(...heights) : FILTER_DEFAULT_MIN,
-        ),
-      };
-
-      this.filter.widthMin = next.widthMin;
-      this.filter.widthMax = next.widthMax;
-      this.filter.heightMin = next.heightMin;
-      this.filter.heightMax = next.heightMax;
-
-      this.filter.widthLow = Utils.clamp(
-        this.filter.widthLow,
-        next.widthMin,
-        next.widthMax,
-      );
-      this.filter.heightLow = Utils.clamp(
-        this.filter.heightLow,
-        next.heightMin,
-        next.heightMax,
-      );
-
-      if (forceHighToMax || this.filter.widthHigh >= prevWidthMax) {
-        this.filter.widthHigh = next.widthMax;
-      } else {
-        this.filter.widthHigh = Utils.clamp(
-          this.filter.widthHigh,
-          this.filter.widthLow,
-          next.widthMax,
-        );
-      }
-
-      if (forceHighToMax || this.filter.heightHigh >= prevHeightMax) {
-        this.filter.heightHigh = next.heightMax;
-      } else {
-        this.filter.heightHigh = Utils.clamp(
-          this.filter.heightHigh,
-          this.filter.heightLow,
-          next.heightMax,
-        );
-      }
-
-      for (const dim of ["width", "height"]) {
-        const min = this.filter[`${dim}Min`];
-        const max = this.filter[`${dim}Max`];
-        const lowSlider = this.shell.querySelector(
-          `input[data-dim="${dim}"][data-kind="low"]`,
-        );
-        const highSlider = this.shell.querySelector(
-          `input[data-dim="${dim}"][data-kind="high"]`,
-        );
-        const lowInput = this.shell.querySelector(
-          `input[data-dim="${dim}"][data-kind="low-input"]`,
-        );
-        const highInput = this.shell.querySelector(
-          `input[data-dim="${dim}"][data-kind="high-input"]`,
-        );
-        if (lowSlider) {
-          lowSlider.min = String(min);
-          lowSlider.max = String(max);
-        }
-        if (highSlider) {
-          highSlider.min = String(min);
-          highSlider.max = String(max);
-        }
-        if (lowInput) {
-          lowInput.min = String(min);
-          lowInput.max = String(max);
-        }
-        if (highInput) {
-          highInput.min = String(min);
-          highInput.max = String(max);
-        }
-        this.syncFilterControls(dim);
-      }
-
-      this.applyFilters();
-      this.refreshFilterSummary();
     },
     addProgress() {
       if (!this.footer) return;
@@ -1824,15 +1701,6 @@
       return [...UI.panel.querySelectorAll(".img-item")].filter((item) =>
         item.querySelector("input").checked
       );
-    },
-    getSelectedCachedFiles(items) {
-      const files = [];
-      for (const item of items) {
-        const file = this.currentFiles.get(item);
-        if (!file) return null;
-        files.push(file);
-      }
-      return files;
     },
     async downloadOne(
       item,
